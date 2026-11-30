@@ -542,7 +542,7 @@ def parse_args():
     p.add_argument("--run-dir", default=None, help="run directory with summary.json + best_model.pt")
     p.add_argument("--h5-path", default=None, help="local HDF5 if the path in summary.json is not reachable")
     p.add_argument("--perturbation", choices=["permute", "mean", "min"], default="permute")
-    p.add_argument("--n-repeats", type=int, default=10, help="permutations per input (default 10)")
+    p.add_argument("--n-repeats", type=int, default=50, help="permutations per input (default 50)")
     p.add_argument("--seed", type=int, default=20261115, help="permutation RNG seed (recorded in outputs)")
     p.add_argument("--group-width-nm", type=float, default=0.0, help="grouped PFI window; 0 = single channel")
     p.add_argument("--device", choices=["cuda", "mps", "cpu"], default=None)
