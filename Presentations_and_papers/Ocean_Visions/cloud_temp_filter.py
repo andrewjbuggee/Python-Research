@@ -18,11 +18,19 @@ turbulent_flux_response.cloud_temperature_field:
 
     T_cloud = sum_l (q_l dp_l T_l) / sum_l (q_l dp_l)
 
-q_l is the cloud liquid mixing ratio clwc (kg kg-1) on pressure level l, dp_l
-the level's pressure thickness (Pa, clipped at the surface pressure by
+q_l is ERA5's clwc on pressure level l: "specific cloud liquid water content",
+parameter 246, in kg kg-1 (kg of liquid per kg of MOIST air; the archive's own
+units attribute). It is a mass ratio, NOT a liquid water content in g m-3.
+dp_l is the level's pressure thickness (Pa, clipped at the surface pressure by
 convert_specific_to_absolute.layer_thickness_pa), T_l its temperature (K).
-q_l dp_l / g is the liquid water path of level l (hydrostatic balance), so
-each level counts in proportion to the liquid it holds; g cancels. A column
+Hydrostatic balance gives rho_air dz = -dp / g, so with LWC = q rho_air,
+LWC dz = q dp / g: q_l dp_l / g (kg m-2) is the liquid water path of level l,
+the same relation behind ERA5's column totals (tclw = integral of clwc dp/g).
+Weighting by q_l dp_l is therefore identical to weighting by LWC_l dz_l, and
+g cancels. Because dp/g is the mass of MOIST air per m2, a specific content
+(per moist air) is exactly the right q; a mixing ratio (per dry air) would
+be off by the water vapour fraction (my estimate: specific humidity is about
+1-3 g kg-1 in Arctic winter, so 0.1-0.3%). A column
 whose pressure-level liquid path is below CLOUD_T_MIN_LWP_G (1e-3 g m-2) has
 no T_cloud (NaN).
 
@@ -401,7 +409,9 @@ def readme_note(summary: dict | None) -> str:
         "if they are supercooled. Cloud temperature T_cloud is the liquid-water-path-\n"
         "weighted mean temperature of the column from the ERA5 pressure levels:\n"
         "    T_cloud = sum_l (clwc_l dp_l T_l) / sum_l (clwc_l dp_l)\n"
-        "(dp_l = level pressure thickness, clipped at the surface). A cell-hour is kept if\n"
+        "(clwc = specific cloud liquid water content, kg of liquid per kg of air; dp_l =\n"
+        "level pressure thickness, clipped at the surface; clwc_l dp_l / g is the liquid\n"
+        "water path of level l). A cell-hour is kept if\n"
         "  1. T_cloud < 0 C, or\n"
         "  2. T_cloud cannot be computed (pressure-level liquid path under\n"
         f"     {CLOUD_T_MIN_LWP_G:g} g m-2: the liquid lies below the lowest pressure level, 1000 hPa)\n"

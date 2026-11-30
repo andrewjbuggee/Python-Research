@@ -9,7 +9,7 @@
 #
 # Variables passed with qsub -v:
 #   PRODUCT      hour_count | per_cell | precip | cumulative | ice_vs_water | hourly | netcdf | supercooled
-#                | surface_class
+#                | surface_class | clear_sky | ice_only | monthly_maps | filter_stage
 #   REGION       a name in era5_seb_variables.REGIONS, or box:N,W,S,E
 #   REGION_NAME  optional name for a box, used in the output folder
 #   YEARS        season START years, e.g. 2014-2024
@@ -47,6 +47,10 @@ case "$PRODUCT" in
   # Clear-sky definition sensitivity (Figure 7a vs ARM). Not part of --csvs all.
   clear_sky) SCRIPT=make_era5_clear_sky_sensitivity.py ;;
   ice_only) SCRIPT=make_era5_iceOnly_sensitivity.py ;;
+  # Figure 6 of the notebook (monthly maps) with the supercooled filter.
+  monthly_maps) SCRIPT=make_era5_monthly_maps.py ;;
+  # Hours and LWP after each cloud filter; checks itself against hour_count/per_cell.
+  filter_stage) SCRIPT=make_era5_filter_stage_hours_lwp.py ;;
   *) echo "unknown PRODUCT=$PRODUCT"; exit 1 ;;
 esac
 

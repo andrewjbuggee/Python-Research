@@ -38,7 +38,12 @@ LOGIN NODES
        ./submit.sh --box 82 -175 65 -110 --region-name beaufort_wide --years 2014-2024 --csvs all
        ./submit.sh --region arctic_circle --csvs hour_count,per_cell
        Products: hour_count  per_cell  precip  cumulative  ice_vs_water  hourly  netcdf
+                 filter_stage  monthly_maps   (all nine = --csvs all, run one after another)
+                 monthly_maps = figure 6 of ocean_visions_figures.ipynb with the cloud-
+                 temperature filter (make_era5_monthly_maps.py); filter_stage = hours and
+                 LWP after each cloud filter (make_era5_filter_stage_hours_lwp.py)
        Also, only when named: supercooled (see make_era5_supercooled_check.py)
+                              clear_sky, ice_only (definition-sensitivity studies)
                               surface_class (figures 1-6 of plot_surface_class_timeseries.ipynb,
                               1 Aug - 31 Mar, + daily area share per class; see
                               make_era5_surface_class_timeseries.py)

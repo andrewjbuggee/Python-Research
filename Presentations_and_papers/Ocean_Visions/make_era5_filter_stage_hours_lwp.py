@@ -82,17 +82,27 @@ classify_cells and fraction_phase_masks and takes its thresholds from SETTINGS,
 so the definitions are not copied. check_against_csvs compares the last stage with
 the monthly and daily tables, and every run tests that the stages are nested.
 
-WHAT "SUPERCOOLED" MEANS HERE
-=============================
-As in the rest of the Ocean Visions tables, the phase test uses tclw and tciw and
-contains no temperature test. make_era5_supercooled_check.py examines how much of
-that liquid is below 0 deg C.
+THE CLOUD-TEMPERATURE (SUPERCOOLED) FILTER
+==========================================
+When ov_config's supercooled-only setting is on (the default with GDEX on Casper
+or with S3), a liquid-containing cell-hour is kept only if it is supercooled, by
+the same code and rules as every other make_era5_*.py product
+(cloud_temp_filter.SupercooledFilter: liquid-weighted cloud temperature < 0 C,
+or, with no pressure-level liquid, t2m and the lowest pressure level both
+< 0 C). It is applied once, to the liquid-containing mask, BEFORE the three
+stages are formed, so every stage holds supercooled cloud only and the stages
+stay nested. The last stage then equals the filtered hour-count tables, which
+check_against_csvs confirms. With the filter off (the local archive by default)
+liquid at any temperature is counted, and the figure titles say so.
 
 USAGE
 =====
     python make_era5_filter_stage_hours_lwp.py                     # both weightings
     python make_era5_filter_stage_hours_lwp.py --cell-weighting uniform
     python make_era5_filter_stage_hours_lwp.py --plot-only         # no raw data read
+    python make_era5_filter_stage_hours_lwp.py --storage glade --region Rui-region --years 2014-2024
+        (Casper: ./submit.sh --region Rui-region --years 2014-2024 --csvs filter_stage;
+         run after hour_count, whose tables the check reads)
 
 Nothing here is stochastic, so there is no random seed.
 """
@@ -128,6 +138,7 @@ from make_era5_hour_count_csvs import (  # noqa: E402
 
 import plot_lwp_histogram_by_surface_class as lwph  # noqa: E402
 from cloud_classification import fraction_phase_masks  # noqa: E402
+from cloud_temp_filter import SupercooledFilter, readme_note  # noqa: E402
 from plot_surface_class_timeseries import (  # noqa: E402
     season_layout,
     select_seasons,
@@ -250,6 +261,13 @@ def accumulate(args: argparse.Namespace) -> dict:
     scratch = n_slot
 
     read_vars = ["tcc", args.liquid_var, "tciw", "tp", "siconc"]
+    # Supercooled-only (ov_config SUPERCOOLED_ONLY), as in count_cell_hours: sp
+    # clips the lowest pressure level in the cloud-temperature integral, t2m is
+    # the surface fallback (cloud_temp_filter rule 2).
+    flt = SupercooledFilter(args, ds) if getattr(args, "supercooled_only", False) else None
+    if flt is not None:
+        read_vars += ["sp", "t2m"]
+    times_all = np.asarray(ds["valid_time"].values)
     print(f"  Streaming {n_hour:,} hours ...", flush=True)
     for i0, block in iter_time_blocks(ds, read_vars, args.block_hours, keep_mask=use_step):
         sl = slice(i0, i0 + block.sizes["valid_time"])
@@ -286,6 +304,15 @@ def accumulate(args: argparse.Namespace) -> dict:
             args.min_iwp,
         )
         liquid_containing = valid & (phase["cwp_g"] > 0.0) & (phase["liquid"] | phase["mixed"])
+        if flt is not None:
+            # Drop non-supercooled cell-hours BEFORE the stages are formed, so all
+            # three stages are supercooled-only and still nested. The keep test is
+            # per cell-hour, so the last stage is the same set count_cell_hours
+            # keeps (it applies the filter after its overcast/precip gates).
+            m = {"liquid_containing": liquid_containing}
+            flt.apply(times_all[sl][keep], block["sp"].values[keep],
+                      block["t2m"].values[keep], m, keys=("liquid_containing",))
+            liquid_containing = m["liquid_containing"]
         # ERA5 can hold condensate above the floors with tcc = 0, so a cloud has to
         # be confirmed by the cloud cover as well as by the cloud water.
         cloud_present = valid & (tcc > 0.0)
@@ -333,7 +360,10 @@ def accumulate(args: argparse.Namespace) -> dict:
     if (n_sum[:, :, 1:] > n_sum[:, :, :-1] + 1e-9).any():
         raise AssertionError("a filter stage holds more cell-hours than the stage before it")
 
+    if flt is not None:
+        print(flt.report())
     return {
+        "supercooled": flt.summary() if flt is not None else None,
         "n": n_sum,
         "lwp": lwp_sum,
         "size": size,
@@ -546,7 +576,13 @@ def plot_stacked(df: pd.DataFrame, column: str, path: Path, title: str, ylabel: 
     return path
 
 
-def plot_lwp(lwp_df: pd.DataFrame, path: Path, n_seasons: int, weighting: str) -> Path:
+def population(supercooled: bool) -> str:
+    """How the plotted cloud population is named in titles."""
+    return "Supercooled liquid-containing" if supercooled else "Liquid-containing (no temperature filter)"
+
+
+def plot_lwp(lwp_df: pd.DataFrame, path: Path, n_seasons: int, weighting: str,
+             supercooled: bool) -> Path:
     """Figure 2: side-by-side bars, because mean LWP does not add across stages."""
     x, centres = bar_positions()
     fig, ax = plt.subplots(figsize=(11.0, 6.2))
@@ -572,7 +608,7 @@ def plot_lwp(lwp_df: pd.DataFrame, path: Path, n_seasons: int, weighting: str) -
     ax.set_ylim(0, top * 1.14)
     ax.set_ylabel("Median of monthly mean LWP [g m⁻²]", color=INK_PRIMARY, fontsize=11)
     ax.set_title(
-        f"LWP in supercooled liquid-containing cloud hours, by filter (median of {n_seasons} seasons)",
+        f"LWP in {population(supercooled).lower()} cloud hours, by filter (median of {n_seasons} seasons)",
         loc="left", fontsize=12.5, color=INK_PRIMARY,
     )
     ax.legend(
@@ -623,7 +659,8 @@ def find_span(out_dir: Path, weighting: str) -> str:
     return found[0].name[len(prefix) : -len(suffix)]
 
 
-def write_readme(out_dir: Path, names: dict[str, str], n_seasons: int, weighting: str) -> Path:
+def write_readme(out_dir: Path, names: dict[str, str], n_seasons: int, weighting: str,
+                 supercooled: dict | None = None) -> Path:
     """Describe the outputs, using the docstring as the definitions."""
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     text = (
@@ -636,6 +673,7 @@ def write_readme(out_dir: Path, names: dict[str, str], n_seasons: int, weighting
         f"{names['hours_fig']}\n    Stacked hours per month, median of seasons\n"
         f"{names['daily_fig']}\n    Stacked hours per day, median of days\n"
         f"{names['lwp_fig']}\n    LWP, side-by-side bars, median of seasons\n\n"
+        f"{readme_note(supercooled)}\n"
         f"{__doc__}"
     )
     path = out_dir / "readME.txt"
@@ -643,8 +681,13 @@ def write_readme(out_dir: Path, names: dict[str, str], n_seasons: int, weighting
     return path
 
 
-def draw_all(out_dir: Path, span: str, weighting: str) -> list[Path]:
-    """All three figures, from the CSVs only, so --plot-only and a full run agree."""
+def draw_all(out_dir: Path, span: str, weighting: str, supercooled: bool) -> list[Path]:
+    """All three figures, from the CSVs only, so --plot-only and a full run agree.
+
+    ``supercooled`` only names the population in the titles. It comes from the
+    run settings, which also pick the folder (a filtered run's folder carries
+    "_supercooled"), so --plot-only cannot mislabel a folder's tables.
+    """
     names = output_names(span, weighting)
     hours_df = pd.read_csv(out_dir / names["hours_csv"])
     lwp_df = pd.read_csv(out_dir / names["lwp_csv"])
@@ -653,19 +696,19 @@ def draw_all(out_dir: Path, span: str, weighting: str) -> list[Path]:
     return [
         plot_stacked(
             hours_df, "median_of_seasons", out_dir / names["hours_fig"],
-            f"Supercooled liquid-containing cloud hours per month, by filter (median of {n_seasons} seasons)",
+            f"{population(supercooled)} cloud hours per month, by filter (median of {n_seasons} seasons)",
             "Median hours per month, per grid cell", weighting,
             y_max=800.0, y_ticks=np.arange(0.0, 701.0, 100.0), label_format=".0f",
             min_label_h=MIN_SEGMENT_LABEL_H,
         ),
         plot_stacked(
             summary_df, "median_of_days", out_dir / names["daily_fig"],
-            f"Supercooled liquid-containing cloud hours per day, by filter (median of all days, {n_seasons} seasons)",
+            f"{population(supercooled)} cloud hours per day, by filter (median of all days, {n_seasons} seasons)",
             "Median hours per day, per grid cell", weighting,
             y_max=30.0, y_ticks=np.arange(0.0, 25.0, 6.0), label_format=".1f",
             min_label_h=MIN_SEGMENT_LABEL_H_DAY,
         ),
-        plot_lwp(lwp_df, out_dir / names["lwp_fig"], n_seasons, weighting),
+        plot_lwp(lwp_df, out_dir / names["lwp_fig"], n_seasons, weighting, supercooled),
     ]
 
 
@@ -674,7 +717,8 @@ def run_one_weighting(opts: argparse.Namespace, run, weighting: str) -> None:
     hour_count_dir = run.out_dir(OUT_PRODUCT)
     out_dir = opts.out_dir or hour_count_dir / f"filter_stages{ov.weight_suffix(weighting)}"
     if opts.plot_only:
-        for path in draw_all(out_dir, find_span(out_dir, weighting), weighting):
+        for path in draw_all(out_dir, find_span(out_dir, weighting), weighting,
+                             run.supercooled_only):
             print(f"  -> {path}")
         return
 
@@ -691,8 +735,8 @@ def run_one_weighting(opts: argparse.Namespace, run, weighting: str) -> None:
     lwp_df.to_csv(out_dir / names["lwp_csv"], index=False, float_format="%.4f")
     daily_df.to_csv(out_dir / names["daily_csv"], index=False, float_format="%.4f")
     summary_df.to_csv(out_dir / names["daily_summary_csv"], index=False, float_format="%.4f")
-    write_readme(out_dir, names, len(A["seasons"]), weighting)
-    for path in draw_all(out_dir, span, weighting):
+    write_readme(out_dir, names, len(A["seasons"]), weighting, A["supercooled"])
+    for path in draw_all(out_dir, span, weighting, run.supercooled_only):
         print(f"  -> {path}")
 
     # The numbers behind the figures, for the log.

@@ -12,6 +12,7 @@
 #   ./submit.sh --region arctic_circle --csvs hour_count,per_cell
 #   ./submit.sh --region arctic_circle --csvs per_cell --cell-weighting uniform
 #   ./submit.sh --region barrow --csvs all --supercooled-only off   # no cloud-temperature filter
+#   ./submit.sh --region Rui-region --csvs monthly_maps             # figure 6 maps, filtered
 #
 # --project defaults to $PBS_ACCOUNT_CASPER, then $PBS_ACCOUNT, as in PRISM.
 # ERA5 is read in place from GDEX (d633000); nothing is downloaded.
@@ -193,14 +194,22 @@ csv_size_for() {
     # One pass over Oct-Mar, like hour_count, plus a one-hour carry. ESTIMATE.
     clear_sky)           echo "4 16GB 12:00:00" ;;
     ice_only)            echo "4 16GB 12:00:00" ;;
+    # Figure 6 maps (make_era5_monthly_maps.py): one Oct-Mar pass like hour_count;
+    # its per-cell arrays are a few MB. ESTIMATE, not measured on Casper.
+    monthly_maps)        echo "4 16GB 12:00:00" ;;
+    # Filter-stage hours/LWP: Oct-Dec only, but TWO passes (area and uniform
+    # weighting), each re-reading the pressure levels for the filter. ESTIMATE.
+    filter_stage)        echo "4 16GB 12:00:00" ;;
     hourly)              echo "8 16GB 23:00:00" ;;
     netcdf)              echo "4 16GB 12:00:00" ;;
-    *) echo "unknown product $1 (hour_count per_cell precip cumulative ice_vs_water hourly netcdf supercooled surface_class clear_sky ice_only)" >&2; exit 1 ;;
+    *) echo "unknown product $1 (hour_count per_cell precip cumulative ice_vs_water hourly netcdf supercooled surface_class clear_sky ice_only monthly_maps filter_stage)" >&2; exit 1 ;;
   esac
 }
 
 if [ -n "$CSVS" ]; then
-  [ "$CSVS" = all ] && CSVS="hour_count,per_cell,precip,cumulative,ice_vs_water,hourly,netcdf"
+  # filter_stage checks itself against the hour_count and per_cell tables, so it
+  # comes after them; the jobs run one after another (afterany chain).
+  [ "$CSVS" = all ] && CSVS="hour_count,per_cell,precip,cumulative,ice_vs_water,hourly,netcdf,filter_stage,monthly_maps"
   # A domain without the ARM site has no UTQ netCDF to write; the script stops
   # with that message, and afterany lets the rest of the chain continue.
   FIRST_ID=""
