@@ -265,7 +265,11 @@ REGIONS: dict[str, Region] = {
     # northern Alaska, Bering Strait; contains Utqiagvik. Named with the same
     # spelling the earlier --box --region-name runs used, so output folders
     # (Rui-region_<span>) stay the same. GDEX/S3 only: not on the laptop disk.
-    "Rui-region": Region(80.0, -180.0, 65.0, -140.0, "Rui region: 65-80N, 180-140W"),
+    # Utqiagvik (Barrow) is located at approximately 71.29N, 156.79W, which falls within this region.
+    # The Rui-Region is designed to cover a region with Utqiagvik at the center
+    # Therefore, the lat/long bounds are designed such that +/- 8.71 degrees in latitude and +/- 23.21
+    # degrees in longitude around Utqiagvik are included.
+    "Rui-region": Region(80.0, -180.0, 62.5812, -133.5772, "Rui region: 62.5812-80N, 180-133.5772W"),
     # --- SASSIE 2022 ship track: the three tiles "barrow" does not cover -----
     # The R/V Woldstad ran 69.20-73.52 N, 165.96-144.89 W (Drushka et al., 2024).
     # Enclosing that on the 0.25 deg grid with one cell of margin needs
