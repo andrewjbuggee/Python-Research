@@ -83,6 +83,30 @@ USAGE
 On Casper: ./submit.sh --region Rui-region --years 2014-2024 --csvs monthly_maps
 
 Nothing here is stochastic, so there is no random seed.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_monthly_maps.py --help lists them too):
+  --out-dir DIR       output (and --plot-only input) folder
+                      (default <run folder>/era5_monthly_maps)
+  --map-season YEAR   season drawn month by month (default: the last of --years)
+  --plot-only         redraw from ERA5_monthlyMapCounts_<span>.nc; no ERA5 read
+  --first-days N      TESTING: keep only the first N days of each season
+  --dpi N             PNG resolution (default 350)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
+  To redraw from a finished run (no ERA5 read), e.g. one copied from Casper:
+    python make_era5_monthly_maps.py --plot-only --results-dir <run or job folder>
+        --region <domain> --years <years> --supercooled-only <as the run>
+  or name the product folder itself with --out-dir.
 """
 
 from __future__ import annotations
@@ -406,7 +430,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--dpi", type=int, default=350)
     ov.add_run_args(p)
     opts = p.parse_args(argv)
-    run = ov.run_from_args(opts)
+    # --plot-only reads a finished run (--results-dir): no ERA5, so no local-data check.
+    run = ov.run_from_args(opts, plot_only=opts.plot_only)
     out_dir = opts.out_dir or run.out_dir(OUT_PRODUCT)
     out_dir.mkdir(parents=True, exist_ok=True)
     span = span_tag(run.years)

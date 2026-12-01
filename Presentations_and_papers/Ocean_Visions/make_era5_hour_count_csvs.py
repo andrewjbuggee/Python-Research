@@ -74,6 +74,23 @@ ERA5 is read in place from GDEX (d633000). Runs other than the local Barrow
 2014-2024 record write to their own folder (see ``ov_config.py``).
 
 A domain that does not contain the ARM site writes no UTQ tables.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_hour_count_csvs.py --help lists them too):
+  --out-dir DIR       output folder (default <run folder>/era5_hour_count_csv)
+  --verify            also require exact agreement with lwph.prepare (~4 min more;
+                      only with the default definitions and the filter off)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
 """
 
 from __future__ import annotations

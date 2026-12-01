@@ -53,6 +53,23 @@ USAGE
     ./submit.sh --box 80 -180 65 -140 --region-name Rui-region --csvs surface_class   # Casper
 
 Nothing here is stochastic, so there is no random seed.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_surface_class_timeseries.py --help lists them too):
+  --out-dir DIR       output folder (default <run folder>/surface_class_timeseries)
+  --season-start MM-DD  season start (default 08-01, as the notebook)
+  --season-end MM-DD    season end, inclusive (default 03-31)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
 """
 
 from __future__ import annotations

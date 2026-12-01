@@ -70,6 +70,24 @@ If local files hold both, one local run does everything:
     python make_era5_supercooled_check.py --years 2024
 
 Nothing here is stochastic, so there is no random seed.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_supercooled_check.py --help lists them too):
+  --out-dir DIR       output folder (default <hour-count folder>/supercooled_check)
+  --fields-out        also write hourly L_total and L_cold to netCDF (for the tcslw step)
+  --fields-in FILE    read the liquid paths from that netCDF instead of pressure levels
+  --cell-weighting area|uniform   cos(latitude) or equal cells (default area)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
 """
 
 from __future__ import annotations

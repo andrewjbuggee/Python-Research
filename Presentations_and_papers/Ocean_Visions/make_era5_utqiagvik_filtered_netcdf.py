@@ -66,6 +66,23 @@ ERA5 is read in place from GDEX (d633000). Runs other than the local Barrow
 
 This file is one grid cell, so the domain only has to contain it; the script
 stops if it does not.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_utqiagvik_filtered_netcdf.py --help lists them too):
+  --out PATH          output netCDF file (default set by ov_config.RunConfig)
+  --verify            also run the figures' pipeline and require identical hours
+                      (~10 min; only with the default definitions and the filter off)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
 """
 
 from __future__ import annotations

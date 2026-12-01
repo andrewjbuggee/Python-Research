@@ -105,6 +105,28 @@ USAGE
          run after hour_count, whose tables the check reads)
 
 Nothing here is stochastic, so there is no random seed.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_filter_stage_hours_lwp.py --help lists them too):
+  --out-dir DIR       output (and --plot-only input) folder for ONE weighting
+                      (default <hour-count folder>/filter_stages[_areaWeighted])
+  --plot-only         redraw the figures from the CSVs in that folder; no ERA5 read
+  --cell-weighting both|area|uniform   which version(s) to make (default both)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
+  To redraw from a finished run (no ERA5 read), e.g. one copied from Casper:
+    python make_era5_filter_stage_hours_lwp.py --plot-only --results-dir <run or job folder>
+        --region <domain> --years <years> --supercooled-only <as the run>
+  or name the product folder itself with --out-dir.
 """
 
 from __future__ import annotations
@@ -771,7 +793,8 @@ def main(argv: list[str] | None = None) -> None:
     opts = p.parse_args(argv)
     if opts.out_dir is not None and opts.cell_weighting == "both":
         p.error("--out-dir needs --cell-weighting area or uniform")
-    run = ov.run_from_args(opts)
+    # --plot-only reads a finished run (--results-dir): no ERA5, so no local-data check.
+    run = ov.run_from_args(opts, plot_only=opts.plot_only)
     if not opts.plot_only:
         print(run.report())
     weightings = ("area", "uniform") if opts.cell_weighting == "both" else (opts.cell_weighting,)

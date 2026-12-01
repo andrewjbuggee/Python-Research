@@ -55,6 +55,30 @@ Usage
 -----
     python make_era5_ice_vs_water_clouds.py               # about 3 min
     python make_era5_ice_vs_water_clouds.py --plot-only   # redraw from the CSV
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_ice_vs_water_clouds.py --help lists them too):
+  --out-dir DIR       output (and --plot-only input) folder
+                      (default <hour-count folder>/ice_vs_water[_areaWeighted])
+  --plot-only         redraw the figures from the CSV in that folder; no ERA5 read
+  --cell-weighting area|uniform   cos(latitude) or equal cells (default area)
+  A one-season run has no leave-one-season-out jackknife: its standard errors are
+  NaN and the difference points are drawn without bars.
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
+  To redraw from a finished run (no ERA5 read), e.g. one copied from Casper:
+    python make_era5_ice_vs_water_clouds.py --plot-only --results-dir <run or job folder>
+        --region <domain> --years <years> --supercooled-only <as the run>
+  or name the product folder itself with --out-dir.
 """
 
 from __future__ import annotations
@@ -293,6 +317,11 @@ def same_cell_means(R: dict, si_water: int, periods: tuple, season_mask: np.ndar
     cnt_i = R["cnt"][season_mask][:, idx, si_water + 1].sum(axis=0)
     ok = (cnt_w >= MIN_PAIR_HOURS) & (cnt_i >= MIN_PAIR_HOURS)   # (period, lat, lon)
     w = np.broadcast_to(R["cell_w"], ok.shape)[ok]               # (n_ok,)
+    if not ok.any():
+        # No cell-period has enough hours of both surfaces (e.g. the jackknife
+        # with every season left out): the means are undefined, not an error.
+        nan = np.full(acc_w.shape[-1], np.nan)
+        return nan, nan, 0
     water = acc_w[ok] / cnt_w[ok][:, None]                       # (n_ok, metric)
     ice = acc_i[ok] / cnt_i[ok][:, None]                         # (n_ok, metric)
     return np.average(water, axis=0, weights=w), np.average(ice, axis=0, weights=w), int(ok.sum())
@@ -315,15 +344,16 @@ def build_table(R: dict) -> pd.DataFrame:
             everything = np.ones(n_seasons, dtype=bool)
             water, ice, n_pairs = same_cell_means(R, si_water, periods, everything)
 
-            # Leave-one-season-out jackknife of the difference.
+            # Leave-one-season-out jackknife of the difference. It needs at least
+            # two seasons; with one (a test run) the standard error is NaN.
             diffs = []
-            for y in range(n_seasons):
+            for y in range(n_seasons if n_seasons >= 2 else 0):
                 without_y = everything.copy()
                 without_y[y] = False
                 w_y, i_y, _ = same_cell_means(R, si_water, periods, without_y)
                 diffs.append(w_y - i_y)
-            diffs = np.array(diffs)                              # (season, metric)
-            se = np.sqrt((n_seasons - 1) / n_seasons * ((diffs - diffs.mean(axis=0)) ** 2).sum(axis=0))
+            diffs = np.array(diffs).reshape(-1, len(METRIC_KEYS))  # (season, metric)
+            se = np.full(len(METRIC_KEYS), np.nan) if n_seasons < 2 else np.sqrt((n_seasons - 1) / n_seasons * ((diffs - diffs.mean(axis=0)) ** 2).sum(axis=0))
 
             for mi, key in enumerate(METRIC_KEYS):
                 rows.append({
@@ -393,9 +423,12 @@ def plot_figure(table: pd.DataFrame, thresholds: str, out_path: Path, region: st
     # One difference axis for both months, symmetric so zero sits in the middle.
     keys = [key for _, key, _ in y_rows]
     use = df.loc[(list(("October", "November")), keys), :]
-    x_diff = float(
-        (use["same_cell_water_minus_ice"].abs() + use["same_cell_jackknife_se"]).max()
-    ) * 1.5
+    # nan_to_num: the standard error is NaN in a one-season run (no jackknife),
+    # and a month with no eligible cell-periods has no difference at all.
+    reach = (use["same_cell_water_minus_ice"].abs()
+             + np.nan_to_num(use["same_cell_jackknife_se"].to_numpy()))
+    x_diff = float(np.nanmax(reach)) * 1.5 if np.isfinite(reach).any() else 1.0
+    x_diff = x_diff if x_diff > 0 else 1.0
 
     fig, axes = plt.subplots(
         1, 4, figsize=(14.0, 8.0), sharey=True,
@@ -438,7 +471,11 @@ def plot_figure(table: pd.DataFrame, thresholds: str, out_path: Path, region: st
 
             # --- same cell: the difference and its uncertainty ----------------
             diff, se = r["same_cell_water_minus_ice"], r["same_cell_jackknife_se"]
-            clear_of_zero = abs(diff) > 2.0 * se
+            if not np.isfinite(diff):
+                continue        # no cell-period had enough hours on both surfaces
+            # A one-season run has no jackknife: draw the point without a bar.
+            se = se if np.isfinite(se) else 0.0
+            clear_of_zero = abs(diff) > 2.0 * se > 0.0
             ax_diff.plot([diff - se, diff + se], [row_y, row_y], color=INK_PRIMARY, linewidth=1.4,
                          zorder=2, solid_capstyle="butt")
             # Small enough that a +/-1 SE line of about 0.03 still shows past it.
@@ -558,7 +595,8 @@ def main(argv: list[str] | None = None) -> None:
     ov.add_weighting_arg(p)
     ov.add_run_args(p)
     opts = p.parse_args(argv)
-    run = ov.run_from_args(opts)
+    # --plot-only reads a finished run (--results-dir): no ERA5, so no local-data check.
+    run = ov.run_from_args(opts, plot_only=opts.plot_only)
     hour_count_dir = run.out_dir(OUT_PRODUCT)
     suffix = ov.weight_suffix(opts.cell_weighting)
     out_dir = opts.out_dir or hour_count_dir / f"ice_vs_water{suffix}"

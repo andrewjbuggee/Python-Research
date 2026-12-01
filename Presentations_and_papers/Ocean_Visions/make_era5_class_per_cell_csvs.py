@@ -69,6 +69,24 @@ convention of plot_surface_class_timeseries.py, so an average is per unit area
 of the class. ``uniform`` counts each as 1, so an average is per grid cell. The
 definitions above then hold with N(t) and n(t) as those sums. Area-weighted
 output has "areaWeighted" in its folder and file names.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_class_per_cell_csvs.py --help lists them too):
+  --method per_hour|pooled   averaging method (default per_hour; see above)
+  --out-dir DIR       output folder (default <hour-count folder>/class_normalized[_pooled])
+  --compare           print both methods' seasonal fractions side by side
+  --cell-weighting area|uniform   cos(latitude) or equal cells (default area)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
 """
 
 from __future__ import annotations

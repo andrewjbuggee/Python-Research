@@ -49,7 +49,46 @@ already delivered to collaborators:
     anything on Casper                                /glade/work/$USER/era5_results/<domain>_<span>/
 
 OV_RESULTS_ROOT moves the last two (RESULTS_ROOT, set by setup_casper.sh, is
-honoured too).
+honoured too). --results-dir does the same for one command.
+
+The run folder's name is <domain>_<span> plus a tag for each non-default
+setting: "_supercooled" (cloud-temperature filter on) and, for changed
+clear-sky / ice-only definitions, e.g. "_ice-tcc0p95-frac0p99-tp0p01-adj"
+(scene_definitions.py). Products sit below it: era5_hour_count_csv/,
+era5_hourly_values_csv_areaWeighted/, era5_monthly_maps/, ...
+
+REDRAWING FROM A RUN THAT IS ALREADY MADE (e.g. one copied from Casper)
+=======================================================================
+Every script with --plot-only redraws its figures from the CSV/netCDF files of
+a finished run, without reading ERA5. Point it at the run with --results-dir:
+
+    python make_era5_precip_filter_sensitivity.py --plot-only
+        --results-dir ~/Downloads/Rui-region_2024_20261130T231802Z
+        --region Rui-region --years 2024 --supercooled-only on
+    (one command, written over three lines)
+
+--results-dir takes either the job folder submit.sh made (the one holding
+Rui-region_2024_2025_supercooled/) or that run folder itself. --region, --years,
+--supercooled-only and any --clear-*/--ice-* options must be the ones the run was
+made with: together they name the run folder. If they do not match, the error
+lists the run folders that ARE there and the settings their names imply. With
+--plot-only the local-data check is skipped, since no ERA5 is read.
+--out-dir instead names one product folder directly.
+
+THE OPTIONS EVERY SCRIPT TAKES (add_run_args)
+=============================================
+    --region NAME | box:N,W,S,E   domain (default: the settings block below)
+    --box N W S E                 custom box; --region-name NAME names it
+    --years SPEC                  season start years: 2024, 2014-2024, 2014,2016
+    --storage local|external|glade|ncar|s3|aws   where ERA5 is read from
+    --supercooled-only auto|on|off   keep only liquid with cloud temperature < 0 C
+                                  (auto: on for GDEX/S3, off for local files)
+    --results-dir DIR             where run folders are written and read (above)
+    --clear-tcc-max, --clear-tcc-le, --clear-lwp-max, --clear-iwp-max,
+    --ice-tcc-min, --ice-fraction-min, --ice-tp-max, --ice-adjacent-hour
+                                  clear-sky and ice-only definitions
+                                  (scene_definitions.py; default = Figure 7)
+Each script's own options are listed in its docstring and in --help.
 
 Run ``python ov_config.py`` to print what the current settings resolve to.
 """
@@ -301,6 +340,9 @@ class RunConfig:
     # Clear-sky and ice-only thresholds (scene_definitions.SceneDefinitions);
     # None = the defaults (Figure 7).
     scenes: object = None
+    # --results-dir: the folder that holds this run's folder (or the run folder
+    # itself). None = RESULTS_ROOT, or beside this file for the Barrow baseline.
+    results_dir: Path | None = None
 
     @property
     def is_baseline(self) -> bool:
@@ -312,7 +354,7 @@ class RunConfig:
         run is a different population, so it never writes over those files either.
         """
         return (not ON_CASPER and self.storage == "local" and not self.supercooled_only
-                and self.scenes_are_default
+                and self.scenes_are_default and self.results_dir is None
                 and self.domain.name == BASELINE_DOMAIN and self.years == BASELINE_YEARS)
 
     @property
@@ -354,7 +396,42 @@ class RunConfig:
         """Folder for one product, e.g. out_dir("era5_hour_count_csv")."""
         if self.is_baseline:
             return HERE / product
-        return RESULTS_ROOT / self.tag / product
+        return self.run_folder() / product
+
+    def run_folder(self) -> Path:
+        """<results root>/<tag>, or --results-dir itself when it IS the run folder."""
+        if self.results_dir is not None:
+            d = Path(self.results_dir).expanduser()
+            return d if d.name == self.tag else d / self.tag
+        return RESULTS_ROOT / self.tag
+
+    def require_run_folder(self) -> None:
+        """Stop with a useful message when the run folder to READ is not there.
+
+        Lists the run folders that do exist and the settings their names imply,
+        so a mismatch (most often --supercooled-only, whose default differs
+        between the laptop and Casper) is easy to fix.
+        """
+        folder = self.run_folder()
+        if folder.is_dir():
+            return
+        parent = folder.parent
+        found = sorted(p.name for p in parent.iterdir()
+                       if p.is_dir() and any(c.name.startswith("era5_") for c in p.iterdir())
+                       ) if parent.is_dir() else []
+        hints = []
+        for name in found:
+            bits = []
+            if "_supercooled" in name:
+                bits.append("--supercooled-only on")
+            if "_clear-" in name or "_ice-" in name:
+                bits.append("the --clear-*/--ice-* options in its name (see scene_definitions.py)")
+            hints.append(f"    {name}" + (f"   (needs {'; '.join(bits)})" if bits else ""))
+        raise SystemExit(
+            f"No run folder {folder.name!r} in {parent}.\n"
+            "Its name comes from --region, --years, --supercooled-only and the scene options.\n"
+            + ("Run folders found there:\n" + "\n".join(hints) if hints
+               else "No run folders found there (they hold era5_* product folders)."))
 
     def source_text(self) -> str:
         """Where the data came from, in words, for readME files."""
@@ -422,7 +499,8 @@ def supercooled_only_for(storage: str, setting: str | None = None) -> bool:
 
 def resolve_run(region: str | None = None, box=None, region_name: str | None = None,
                 years=None, storage: str | None = None,
-                supercooled_only: str | None = None, scene_opts=None) -> RunConfig:
+                supercooled_only: str | None = None, scene_opts=None,
+                results_dir=None, check_local_data: bool = True) -> RunConfig:
     """Apply the precedence: arguments, then OV_* environment, then settings block."""
     from plot_surface_class_timeseries import parse_years  # the --years grammar
 
@@ -432,7 +510,8 @@ def resolve_run(region: str | None = None, box=None, region_name: str | None = N
     year_tuple = tuple(raw_years) if isinstance(raw_years, (list, tuple, range)) \
         else tuple(parse_years(raw_years))
     chosen_storage = storage or os.environ.get("OV_STORAGE") or DEFAULT_STORAGE
-    _check_local_data(domain, chosen_storage)
+    if check_local_data:
+        _check_local_data(domain, chosen_storage)
     warn_if_login_node()
     # Clear-sky / ice-only thresholds: command line (scene_opts), then OV_*
     # environment, then the defaults. Imported here: it needs the analysis
@@ -440,7 +519,8 @@ def resolve_run(region: str | None = None, box=None, region_name: str | None = N
     from scene_definitions import resolve_scene_definitions
     return RunConfig(domain, year_tuple, chosen_storage,
                      supercooled_only_for(chosen_storage, supercooled_only),
-                     resolve_scene_definitions(scene_opts))
+                     resolve_scene_definitions(scene_opts),
+                     Path(results_dir).expanduser() if results_dir else None)
 
 
 def add_weighting_arg(parser: argparse.ArgumentParser) -> None:
@@ -488,14 +568,30 @@ def add_run_args(parser: argparse.ArgumentParser) -> None:
                    help="keep only liquid-containing cell-hours with cloud temperature "
                         "< 0 C; auto = on for GDEX/S3, off for local files "
                         f"(default {SUPERCOOLED_ONLY})")
+    g.add_argument("--results-dir", type=Path, default=None, metavar="DIR",
+                   help="folder holding the run folder <domain>_<span>[_tags] (as submit.sh "
+                        "makes it), or the run folder itself; where output is written and "
+                        "--plot-only reads (default: OV_RESULTS_ROOT, see ov_config.py)")
     from scene_definitions import add_scene_args
     add_scene_args(parser)
 
 
-def run_from_args(opts: argparse.Namespace) -> RunConfig:
-    """The RunConfig for options parsed with add_run_args."""
-    return resolve_run(opts.region, opts.box, opts.region_name, opts.years, opts.storage,
-                       getattr(opts, "supercooled_only", None), scene_opts=opts)
+def run_from_args(opts: argparse.Namespace, plot_only: bool = False) -> RunConfig:
+    """The RunConfig for options parsed with add_run_args.
+
+    ``plot_only``: the script only reads a finished run's files, so the check
+    that the ERA5 domain is on this disk is skipped, and the run folder must
+    exist (with a message naming the run folders that do, if not).
+    """
+    run = resolve_run(opts.region, opts.box, opts.region_name, opts.years, opts.storage,
+                      getattr(opts, "supercooled_only", None), scene_opts=opts,
+                      results_dir=getattr(opts, "results_dir", None),
+                      check_local_data=not plot_only)
+    # An explicit --out-dir names the product folder itself, so the run folder
+    # is not needed then.
+    if plot_only and not run.is_baseline and getattr(opts, "out_dir", None) is None:
+        run.require_run_folder()
+    return run
 
 
 if __name__ == "__main__":

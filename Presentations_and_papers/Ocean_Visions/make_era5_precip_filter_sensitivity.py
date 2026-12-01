@@ -69,6 +69,28 @@ THE FIGURE
 A full run also draws the liquid-containing (SLC) comparison beside the tables:
 one panel per surface class, paired bars per season, one shared y-axis.
 ``--plot-only`` redraws it from the CSVs in seconds, with no counting passes.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_precip_filter_sensitivity.py --help lists them too):
+  --out-dir DIR       output (and --plot-only input) folder
+                      (default <hour-count folder>/precip_sensitivity[_areaWeighted])
+  --plot-only         redraw the figure from the CSVs in that folder; no ERA5 read
+  --cell-weighting area|uniform   cos(latitude) or equal cells (default area)
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
+  To redraw from a finished run (no ERA5 read), e.g. one copied from Casper:
+    python make_era5_precip_filter_sensitivity.py --plot-only --results-dir <run or job folder>
+        --region <domain> --years <years> --supercooled-only <as the run>
+  or name the product folder itself with --out-dir.
 """
 
 from __future__ import annotations
@@ -487,7 +509,8 @@ def main(argv: list[str] | None = None) -> None:
     ov.add_weighting_arg(p)
     ov.add_run_args(p)
     opts = p.parse_args(argv)
-    run = ov.run_from_args(opts)
+    # --plot-only reads a finished run (--results-dir): no ERA5, so no local-data check.
+    run = ov.run_from_args(opts, plot_only=opts.plot_only)
     hour_count_dir = run.out_dir(OUT_PRODUCT)
     weighting = opts.cell_weighting
     out_dir = opts.out_dir or hour_count_dir / f"precip_sensitivity{ov.weight_suffix(weighting)}"

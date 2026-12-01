@@ -96,6 +96,19 @@ USAGE
     python make_era5_cloud_temp_boxplots.py --in-dir <folder> --region-label "Barrow"
 
 Nothing here is stochastic, so there is no random seed.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_cloud_temp_boxplots.py --help lists them too):
+  This script reads CSVs only; it does not take the shared options.
+  --in-dir DIR        folder with the ERA5_CloudTemp_*_perHour_*_<CLASS>.csv files, i.e.
+                      <run folder>/era5_hourly_values_csv[_areaWeighted]. The default is
+                      the 9 Nov 2026 Rui-region run, made on the OLD 65-80 N, 180-140 W
+                      box; give --region-label for any other folder.
+  --out-dir DIR       where the figure goes (default: a 'figures' folder beside --in-dir)
+  --state liquid_containing|liquid_only|ice_only   sky state drawn
+  --whis tukey|minmax whisker reach: 1.5 IQR (default) or min to max
+  --region-label TEXT domain name for the title
 """
 
 from __future__ import annotations

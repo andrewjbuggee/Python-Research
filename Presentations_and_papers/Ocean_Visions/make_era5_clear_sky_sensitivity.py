@@ -143,6 +143,31 @@ USAGE
     python make_era5_clear_sky_sensitivity.py --plot-only  # redraw from the CSVs
 
 Nothing here is stochastic, so there is no random seed.
+
+INPUTS (command line)
+=====================
+  This script's own options (python make_era5_clear_sky_sensitivity.py --help lists them too):
+  --out-dir DIR       output (and --plot-only input) folder
+                      (default <hour-count folder>/clear_sky_sensitivity)
+  --plot-only         redraw the figures from the CSV in that folder; no ERA5 read
+  --hourly-dir DIR    hourly-values folder for the check against the hourly CSVs
+                      (default: the run's own)
+  With a changed clear-sky definition (--clear-*), that definition is added as
+  an extra "active" bar and is the one checked against the hourly CSVs.
+  Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
+    --region / --box / --region-name / --years   domain and season start years
+    --storage                       where ERA5 is read from (local, glade, s3, ...)
+    --supercooled-only auto|on|off  liquid kept only if cloud temperature < 0 C
+    --results-dir DIR               folder holding the run folder (or the run folder
+                                    itself), e.g. a run copied from Casper
+    --clear-* / --ice-*             clear-sky and ice-only definitions
+                                    (scene_definitions.py; default = Figure 7)
+  Together, --region, --years, --supercooled-only and the --clear-*/--ice-*
+  options name the run folder <domain>_<span>[_supercooled][_clear-...][_ice-...].
+  To redraw from a finished run (no ERA5 read), e.g. one copied from Casper:
+    python make_era5_clear_sky_sensitivity.py --plot-only --results-dir <run or job folder>
+        --region <domain> --years <years> --supercooled-only <as the run>
+  or name the product folder itself with --out-dir.
 """
 
 from __future__ import annotations
@@ -677,7 +702,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="hourly-values folder for the Figure 7 check (default: the run's own)")
     ov.add_run_args(p)
     opts = p.parse_args(argv)
-    run = ov.run_from_args(opts)
+    # --plot-only reads a finished run (--results-dir): no ERA5, so no local-data check.
+    run = ov.run_from_args(opts, plot_only=opts.plot_only)
     check_variant = register_active_variant(run)
     hour_count_dir = run.out_dir(OUT_PRODUCT)
     out_dir = opts.out_dir or hour_count_dir / "clear_sky_sensitivity"
