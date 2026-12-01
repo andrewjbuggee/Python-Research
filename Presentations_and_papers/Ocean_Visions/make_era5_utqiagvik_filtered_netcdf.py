@@ -90,6 +90,7 @@ REPO_ROOT = ov.REPO_ROOT
 
 import plot_lwp_histogram_by_surface_class as lwph  # noqa: E402  args, loader
 from cloud_classification import fraction_phase_masks  # noqa: E402  phase rule
+from scene_definitions import scene_defs  # noqa: E402
 from plot_surface_class_timeseries import (  # noqa: E402
     SITE_LAT,          # deg N, ARM NSA central facility
     SITE_LON,          # deg E (negative = W)
@@ -157,6 +158,9 @@ def build_args(overrides: dict) -> argparse.Namespace:
     # it), so it is set directly rather than through the unknown-option check.
     overrides = dict(overrides)
     args.supercooled_only = bool(overrides.pop("supercooled_only", False))
+    # Clear-sky / ice-only thresholds (scene_definitions.py), also ours; None
+    # means the defaults, which reproduce the files made before they existed.
+    args.scenes = overrides.pop("scenes", None)
     for k, v in overrides.items():
         if not hasattr(args, k):
             raise TypeError(f"unknown option {k!r}")
@@ -280,6 +284,11 @@ def classify(cell: xr.Dataset, args: argparse.Namespace) -> dict:
         "keep": keep,
         "liquid_only": keep & f["liquid"],
         "mixed": keep & f["mixed"],
+        # Always the Figure 7 ice-only test, even when the run changes the ice-only
+        # definition (scene_definitions.py): this file holds only the kept
+        # (overcast, dry, cloud-water-bearing) hours, and "phase" must split
+        # exactly those into liquid only / mixed / ice only. A looser tcc, a
+        # stricter IWP/CWP or the adjacent-hour rule cannot be expressed that way.
         "ice_only": keep & f["ice"],
         "liquid_containing": liquid_containing,
         "lwp_eff_g_m2": lwp_eff_g_m2,
@@ -484,6 +493,11 @@ def build_output(cell: xr.Dataset, book: dict, m: dict,
         "phase_liquid_containing": f"IWP/CWP < {args.ice_fraction_min:g}",
         "phase_liquid_only": f"LWP/CWP >= {args.liquid_fraction_min:g}",
         "phase_ice_only": f"IWP/CWP >= {args.ice_fraction_min:g}",
+        **({} if scene_defs(args).ice_is_default() else {
+            "note_ice_only_definition": (
+                "This run's CSV products use a changed ice-only definition ("
+                + scene_defs(args).ice_text() + "). This file does NOT: its phase "
+                "labels split the kept hours above with the Figure 7 rule.")}),
         "liquid_variable": f"{args.liquid_var} (total column cloud liquid water)",
         "n_hours_kept": int(k.sum()),
         "n_hours_in_window": int(m["valid"].size),
@@ -588,6 +602,10 @@ def main(argv: list[str] | None = None) -> None:
     cell, book = read_site_cell(args)
     book["source_text"] = run.source_text()
     m = classify(cell, args)
+    if not scene_defs(args).ice_is_default():
+        print("  note: this run changes the ice-only definition, but this netCDF keeps the\n"
+              "        Figure 7 phase split of its overcast hours (see classify); the hour-\n"
+              "        count and hourly CSVs carry the changed definition.", flush=True)
     book["supercooled"] = (apply_supercooled(cell, book, m, args)
                            if args.supercooled_only else None)
     if opts.verify and args.supercooled_only:

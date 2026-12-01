@@ -14,6 +14,19 @@
 #   ./submit.sh --region barrow --csvs all --supercooled-only off   # no cloud-temperature filter
 #   ./submit.sh --region Rui-region --csvs monthly_maps             # figure 6 maps, filtered
 #
+# Clear-sky and ice-only definitions (--csvs products only; default = Figure 7,
+# see Presentations_and_papers/Ocean_Visions/scene_definitions.py). A changed
+# definition gets its own run folder, tagged e.g. _ice-tcc0p95-frac0p99-tp0p01-adj:
+#   --clear-tcc-max X     clear sky: tcc <  X  (default 0.05; none = no tcc test)
+#   --clear-tcc-le X      clear sky: tcc <= X  instead (ARM-like, inclusive)
+#   --clear-lwp-max X     clear sky: LWP <= X g m-2 (default 0.01; none = no test)
+#   --clear-iwp-max X     clear sky: IWP <= X g m-2 (default 0.01; none = no test)
+#   --ice-tcc-min X       ice only: tcc >= X (default 0.95)
+#   --ice-fraction-min X  ice only: IWP/CWP >= X (default 0.90; liquid boundary stays 0.90)
+#   --ice-tp-max X        ice only: tp < X mm/hr (default 0.05)
+#   --ice-adjacent-hour   ice only: the same cell must also pass at t-1 h or t+1 h
+#   ./submit.sh --region Rui-region --csvs all --ice-fraction-min 0.99 --ice-tp-max 0.01 --ice-adjacent-hour
+#
 # --project defaults to $PBS_ACCOUNT_CASPER, then $PBS_ACCOUNT, as in PRISM.
 # ERA5 is read in place from GDEX (d633000); nothing is downloaded.
 #
@@ -33,6 +46,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="${PBS_ACCOUNT_CASPER:-${PBS_ACCOUNT:-}}"; REGION="barrow"; YEARS="2014-2024"; SEASON="10-01:03-31"
 STAGES=""; ALL=0; NOTEBOOK=0; DRY=0; OUTDIR=""; EXTRA=""; CHAIN=1; CSVS=""; REGION_NAME=""
 CELL_WEIGHTING=""; MEM_OVERRIDE=""; SUPERCOOLED_ONLY=""
+# Scene definitions; empty = the default (scene_definitions.py).
+CLEAR_TCC_MAX=""; CLEAR_TCC_LE=""; CLEAR_LWP_MAX=""; CLEAR_IWP_MAX=""
+ICE_TCC_MIN=""; ICE_FRACTION_MIN=""; ICE_TP_MAX=""; ICE_ADJACENT_HOUR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --project|-A) PROJECT="$2"; shift 2 ;;
@@ -43,6 +59,14 @@ while [ $# -gt 0 ]; do
     --cell-weighting) CELL_WEIGHTING="$2"; shift 2 ;;     # area (default) | uniform
     --supercooled-only) SUPERCOOLED_ONLY="$2"; shift 2 ;; # auto (default: on here) | on | off
     --mem)        MEM_OVERRIDE="$2"; shift 2 ;;           # e.g. 32GB; replaces each job's default
+    --clear-tcc-max)    CLEAR_TCC_MAX="$2"; shift 2 ;;
+    --clear-tcc-le)     CLEAR_TCC_LE="$2"; shift 2 ;;
+    --clear-lwp-max)    CLEAR_LWP_MAX="$2"; shift 2 ;;
+    --clear-iwp-max)    CLEAR_IWP_MAX="$2"; shift 2 ;;
+    --ice-tcc-min)      ICE_TCC_MIN="$2"; shift 2 ;;
+    --ice-fraction-min) ICE_FRACTION_MIN="$2"; shift 2 ;;
+    --ice-tp-max)       ICE_TP_MAX="$2"; shift 2 ;;
+    --ice-adjacent-hour) ICE_ADJACENT_HOUR="on"; shift ;;
     --years)      YEARS="$2"; shift 2 ;;
     --season)     SEASON="$2"; shift 2 ;;
     --stages)     shift; while [ $# -gt 0 ] && [[ "$1" != --* ]]; do STAGES="$STAGES $1"; shift; done ;;
@@ -52,7 +76,7 @@ while [ $# -gt 0 ]; do
     --extra)      EXTRA="$2"; shift 2 ;;
     --no-chain)   CHAIN=0; shift ;;
     --dry-run)    DRY=1; shift ;;
-    -h|--help)    sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,41p' "$0"; exit 0 ;;
     *) echo "unknown option $1"; exit 1 ;;
   esac
 done
@@ -156,6 +180,14 @@ LAST_YEAR="${YEARS##*[-,]}"
 # part of the run. Override with PL_YEARS=... in the environment.
 PL_YEARS_DEFAULT="$LAST_YEAR"
 
+# Changed definitions only reach the --csvs products; refuse them elsewhere rather
+# than ignore them silently.
+if [ -n "$CLEAR_TCC_MAX$CLEAR_TCC_LE$CLEAR_LWP_MAX$CLEAR_IWP_MAX$ICE_TCC_MIN$ICE_FRACTION_MIN$ICE_TP_MAX$ICE_ADJACENT_HOUR" ] \
+   && [ -z "$CSVS" ]; then
+  echo "--clear-*/--ice-* options apply to --csvs products only; the notebook and the"
+  echo "figure stages use the Figure 7 definitions. Nothing submitted."; exit 1
+fi
+
 if [ "$NOTEBOOK" = 1 ]; then
   IFS=: read -r SS SE <<< "$SEASON"
   # Pan-Arctic the notebook holds every prepared object alive at once, so its
@@ -207,6 +239,16 @@ csv_size_for() {
 }
 
 if [ -n "$CSVS" ]; then
+  # Scene definitions travel as SCENE_* -v variables (run_csvs.pbs exports them as
+  # OV_*). Values are numbers, "none" or "on": no commas, so PBS -v is safe.
+  SCENE_VARS=""
+  for pair in "CLEAR_TCC_MAX=$CLEAR_TCC_MAX" "CLEAR_TCC_LE=$CLEAR_TCC_LE" \
+              "CLEAR_LWP_MAX=$CLEAR_LWP_MAX" "CLEAR_IWP_MAX=$CLEAR_IWP_MAX" \
+              "ICE_TCC_MIN=$ICE_TCC_MIN" "ICE_FRACTION_MIN=$ICE_FRACTION_MIN" \
+              "ICE_TP_MAX=$ICE_TP_MAX" "ICE_ADJACENT_HOUR=$ICE_ADJACENT_HOUR"; do
+    if [ -n "${pair#*=}" ]; then SCENE_VARS="$SCENE_VARS,SCENE_$pair"; fi
+  done
+  if [ -n "$SCENE_VARS" ]; then echo "scene definitions changed:${SCENE_VARS//,SCENE_/ }"; fi
   # filter_stage checks itself against the hour_count and per_cell tables, so it
   # comes after them; the jobs run one after another (afterany chain).
   [ "$CSVS" = all ] && CSVS="hour_count,per_cell,precip,cumulative,ice_vs_water,hourly,netcdf,filter_stage,monthly_maps"
@@ -218,7 +260,7 @@ if [ -n "$CSVS" ]; then
     dep=""
     [ "$CHAIN" = 1 ] && dep="$FIRST_ID"
     out="$(submit "ov_${product}" "$HERE/run_csvs.pbs" "$ncpus" "$mem" "$wall" \
-      "PRODUCT=$product,REGION=$(pbs_safe "$REGION"),REGION_NAME=$REGION_NAME,YEARS=$(pbs_safe "$YEARS"),CELL_WEIGHTING=$CELL_WEIGHTING,SUPERCOOLED_ONLY=$SUPERCOOLED_ONLY,OUTDIR=$OUTDIR" "$dep")"
+      "PRODUCT=$product,REGION=$(pbs_safe "$REGION"),REGION_NAME=$REGION_NAME,YEARS=$(pbs_safe "$YEARS"),CELL_WEIGHTING=$CELL_WEIGHTING,SUPERCOOLED_ONLY=$SUPERCOOLED_ONLY,OUTDIR=$OUTDIR$SCENE_VARS" "$dep")"
     echo "$out"
     if [ "$DRY" != 1 ]; then FIRST_ID="$(echo "$out" | tail -1 | tr -d '[:space:]')"; fi
   done

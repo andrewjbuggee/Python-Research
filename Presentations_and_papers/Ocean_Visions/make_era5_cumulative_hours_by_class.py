@@ -234,8 +234,14 @@ def class_area_percent(C: dict, args: argparse.Namespace, slots: list) -> pd.Dat
 # Checks
 # ----------------------------------------------------------------------------
 def check_area(area_pct: pd.DataFrame) -> None:
-    """The classes partition the domain, so each day must sum to 100%."""
-    worst_pct = float((area_pct.sum(axis=1) - 100.0).abs().max())
+    """The classes partition the domain, so each day must sum to 100%.
+
+    A day that no selected season contains (29 February when none of them is a
+    leap season, e.g. a one-season 2024/25 run) is all NaN and is skipped: it
+    has no area to check, and NaN-summing it to 0 would fail the check falsely.
+    """
+    present = area_pct.notna().any(axis=1)
+    worst_pct = float((area_pct[present].sum(axis=1) - 100.0).abs().max())
     if worst_pct > 1.0e-6:
         raise AssertionError(f"class areas miss 100% by {worst_pct:.2e} percentage points")
     print(f"  area check OK: classes sum to 100% (worst miss {worst_pct:.1e} points)")

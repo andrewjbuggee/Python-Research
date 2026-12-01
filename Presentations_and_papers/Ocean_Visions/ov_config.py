@@ -298,6 +298,9 @@ class RunConfig:
     storage: str
     # True: liquid-containing statistics keep only cloud temperature < 0 deg C.
     supercooled_only: bool = False
+    # Clear-sky and ice-only thresholds (scene_definitions.SceneDefinitions);
+    # None = the defaults (Figure 7).
+    scenes: object = None
 
     @property
     def is_baseline(self) -> bool:
@@ -309,6 +312,7 @@ class RunConfig:
         run is a different population, so it never writes over those files either.
         """
         return (not ON_CASPER and self.storage == "local" and not self.supercooled_only
+                and self.scenes_are_default
                 and self.domain.name == BASELINE_DOMAIN and self.years == BASELINE_YEARS)
 
     @property
@@ -316,7 +320,15 @@ class RunConfig:
         # "_supercooled" keeps filtered output in its own folder, so it can never
         # be mistaken for (or replace) the unfiltered tables.
         suffix = "_supercooled" if self.supercooled_only else ""
+        # Non-default clear-sky / ice-only definitions get their own folder too,
+        # e.g. "_ice-tcc0p95-frac0p99-tp0p01-adj" (scene_definitions.tag).
+        if self.scenes is not None:
+            suffix += self.scenes.tag()
         return f"{self.domain.name}_{span_tag(self.years)}{suffix}"
+
+    @property
+    def scenes_are_default(self) -> bool:
+        return self.scenes is None or self.scenes.is_default()
 
     @property
     def block_hours(self) -> int:
@@ -335,7 +347,8 @@ class RunConfig:
     def settings(self) -> dict:
         """The run-specific options to merge into a script's science settings."""
         return dict(region=self.domain.name, years=self.years, storage=self.storage,
-                    block_hours=self.block_hours, supercooled_only=self.supercooled_only)
+                    block_hours=self.block_hours, supercooled_only=self.supercooled_only,
+                    scenes=self.scenes)
 
     def out_dir(self, product: str) -> Path:
         """Folder for one product, e.g. out_dir("era5_hour_count_csv")."""
@@ -356,7 +369,11 @@ class RunConfig:
                 f"{self.years[-1]}/{(self.years[-1] + 1) % 100:02d} ({len(self.years)})\n"
                 f"  data    storage={self.storage} on {SYSTEM}; block_hours {self.block_hours}\n"
                 f"  filter  supercooled only (cloud temperature < 0 C): "
-                f"{'ON' if self.supercooled_only else 'off'}")
+                f"{'ON' if self.supercooled_only else 'off'}"
+                + ("" if self.scenes is None else
+                   "\n  scenes  " + ("defaults (Figure 7)" if self.scenes.is_default() else
+                                    "CHANGED: clear sky " + self.scenes.clear_text()
+                                    + " | ice only " + self.scenes.ice_text())))
 
 
 def warn_if_login_node() -> None:
@@ -405,7 +422,7 @@ def supercooled_only_for(storage: str, setting: str | None = None) -> bool:
 
 def resolve_run(region: str | None = None, box=None, region_name: str | None = None,
                 years=None, storage: str | None = None,
-                supercooled_only: str | None = None) -> RunConfig:
+                supercooled_only: str | None = None, scene_opts=None) -> RunConfig:
     """Apply the precedence: arguments, then OV_* environment, then settings block."""
     from plot_surface_class_timeseries import parse_years  # the --years grammar
 
@@ -417,8 +434,13 @@ def resolve_run(region: str | None = None, box=None, region_name: str | None = N
     chosen_storage = storage or os.environ.get("OV_STORAGE") or DEFAULT_STORAGE
     _check_local_data(domain, chosen_storage)
     warn_if_login_node()
+    # Clear-sky / ice-only thresholds: command line (scene_opts), then OV_*
+    # environment, then the defaults. Imported here: it needs the analysis
+    # modules on sys.path, which this module sets up.
+    from scene_definitions import resolve_scene_definitions
     return RunConfig(domain, year_tuple, chosen_storage,
-                     supercooled_only_for(chosen_storage, supercooled_only))
+                     supercooled_only_for(chosen_storage, supercooled_only),
+                     resolve_scene_definitions(scene_opts))
 
 
 def add_weighting_arg(parser: argparse.ArgumentParser) -> None:
@@ -466,12 +488,14 @@ def add_run_args(parser: argparse.ArgumentParser) -> None:
                    help="keep only liquid-containing cell-hours with cloud temperature "
                         "< 0 C; auto = on for GDEX/S3, off for local files "
                         f"(default {SUPERCOOLED_ONLY})")
+    from scene_definitions import add_scene_args
+    add_scene_args(parser)
 
 
 def run_from_args(opts: argparse.Namespace) -> RunConfig:
     """The RunConfig for options parsed with add_run_args."""
     return resolve_run(opts.region, opts.box, opts.region_name, opts.years, opts.storage,
-                       getattr(opts, "supercooled_only", None))
+                       getattr(opts, "supercooled_only", None), scene_opts=opts)
 
 
 if __name__ == "__main__":

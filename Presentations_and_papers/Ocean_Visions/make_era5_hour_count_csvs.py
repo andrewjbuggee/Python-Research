@@ -95,6 +95,7 @@ from matplotlib.colors import to_hex, to_rgb
 # sys.path; importing it is what keeps the two products on one definition.
 from make_era5_utqiagvik_filtered_netcdf import SETTINGS, build_args, git_describe
 from cloud_temp_filter import FRACTIONS_README, SupercooledFilter, readme_note  # noqa: E402
+from scene_definitions import AdjacentHour, ice_only_candidate, scene_defs  # noqa: E402
 
 import plot_lwp_histogram_by_surface_class as lwph  # noqa: E402
 from cloud_classification import fraction_phase_masks  # noqa: E402
@@ -269,6 +270,10 @@ def count_cell_hours(args: argparse.Namespace) -> dict:
     flt = SupercooledFilter(args, ds) if getattr(args, "supercooled_only", False) else None
     if flt is not None:
         read_vars += ["sp", "t2m"]      # t2m: the surface fallback (cloud_temp_filter rule 2)
+    # Ice only: scene_definitions (the default is Figure 7's kept & IWP/CWP >= 0.90).
+    # With the adjacent-hour rule on, AdjacentHour supplies each block's outside
+    # neighbours, so the counts are those of the whole-record rule.
+    adjacent = AdjacentHour(ds, use_step, args) if scene_defs(args).ice_adjacent_hour else None
     print(f"  Streaming {int(use_step.sum()):,} hours x "
           f"{ds.sizes['latitude']} x {ds.sizes['longitude']} cells ...", flush=True)
     for i0, block in iter_time_blocks(ds, read_vars, args.block_hours,
@@ -305,11 +310,13 @@ def count_cell_hours(args: argparse.Namespace) -> dict:
         masks = {
             "liquid_containing": kept & (f["liquid"] | f["mixed"]),
             "liquid_only": kept & f["liquid"],
-            "ice_only": kept & f["ice"],
+            "ice_only": ice_only_candidate(args, tcc, lwp_g_m2, iwp_g_m2, rate_mm_hr),
             "all_valid": valid,
             "overcast_no_condensate": (valid & (tcc >= args.min_cloud_fraction)
                                        & (f["cwp_g"] == 0.0) & ~raining),
         }
+        if adjacent is not None:
+            masks["ice_only"] = adjacent.apply(i0, keep, masks["ice_only"])
         if flt is not None:
             # In place on masks["liquid_containing"] and masks["liquid_only"];
             # every table below (counts, per-cell, precip, cumulative) then
@@ -364,6 +371,7 @@ def count_cell_hours(args: argparse.Namespace) -> dict:
             "site_lat": site_lat, "site_lon": site_lon, "has_site": has_site,
             "grid": (ds.sizes["latitude"], ds.sizes["longitude"]),
             "supercooled": flt.summary() if flt is not None else None,
+            "scenes": scene_defs(args),
             "supercooled_fractions": (flt.fractions_table(TALLY_GROUP_ORDER)
                                       if flt is not None else None)}
 
@@ -646,6 +654,12 @@ this domain. The thresholds here are the same as theirs."""
                         "in neither category, so that sentence no longer holds.\n\n"
                         + readme_note(C["supercooled"]).rstrip("\n")
                         + "\n\n" + FRACTIONS_README.rstrip("\n"))
+    # Changed clear-sky / ice-only definitions: stated only when changed, so a
+    # default readME is word for word what it was. It overrides the ice-only
+    # wording elsewhere in the file, and covers the class_normalized,
+    # precipitation and cumulative readMEs, which refer back to this one.
+    if not C["scenes"].is_default():
+        supercooled_text += "\n\n" + C["scenes"].readme_note().rstrip("\n")
     text = f"""{title}
 =============================================================
 
@@ -791,6 +805,9 @@ def main(argv: list[str] | None = None) -> None:
     print("=" * 72)
     C = count_cell_hours(args)
     self_checks(C)
+    if opts.verify and not run.scenes_are_default:
+        raise SystemExit("--verify compares with lwph.prepare, which uses the Figure 7 "
+                         "definitions; rerun without the --clear-*/--ice-* settings to verify")
     if opts.verify and run.supercooled_only:
         raise SystemExit("--verify compares with lwph.prepare, which has no supercooled "
                          "filter; rerun with --supercooled-only off to verify")

@@ -262,9 +262,12 @@ def clear_sky_hits(fields: dict, spec: dict, args: argparse.Namespace) -> np.nda
         hit &= tcc < spec["tcc"]
     if spec.get("tcc_le") is not None:
         hit &= tcc <= spec["tcc_le"]
+    # "At or below the floor" in the project means value <= floor. Each path is
+    # tested on its own, so a definition may drop one test and keep the other.
     if spec["lwp"] is not None:
-        # "At or below the floor" in the project means value <= floor.
-        hit &= (lwp_g_m2 <= spec["lwp"]) & (iwp_g_m2 <= spec["iwp"])
+        hit &= lwp_g_m2 <= spec["lwp"]
+    if spec["iwp"] is not None:
+        hit &= iwp_g_m2 <= spec["iwp"]
     if spec["cre"] is not None:
         hit &= np.isfinite(cre_w_m2) & (cre_w_m2 < spec["cre"])
     return hit
@@ -506,7 +509,9 @@ def check_against_hourly_csvs(df: pd.DataFrame, span: str, hourly_dir: Path | No
                 mine = sub[(sub["region"] == region) & (sub["month"] == month_name)][season].iloc[0]
                 worst = max(worst, abs(mine - theirs))
                 n_checked += 1
-    print(f"  check: Figure 7 counts reproduced for {n_checked} region-months, worst {worst:.0f} h")
+    what = "Figure 7" if variant == "fig7" else f"the run's own ({variant})"
+    print(f"  check: {what} {column} counts reproduced for {n_checked} region-months, "
+          f"worst {worst:.0f} h")
     if n_checked and worst > 0:
         raise AssertionError(f"the {variant} variant does not reproduce Genie's {column} hours")
 
@@ -642,6 +647,26 @@ def write_readme(out_dir: Path, span: str, n_seasons: int) -> Path:
     return path
 
 
+def register_active_variant(run) -> str:
+    """Add this run's clear-sky definition as an extra bar, when it is not Figure 7.
+
+    Returns the variant the hourly-CSV check compares with: "active" when the
+    run changed the clear-sky definition (its hourly CSVs then use it), else
+    "fig7". Run folders are tagged by the definition, so --plot-only on the same
+    settings finds the same variants in the CSV.
+    """
+    sd = run.scenes
+    if sd is None or sd.clear_is_default():
+        return "fig7"
+    VARIANTS["active"] = dict(
+        tcc=sd.clear_tcc_max, tcc_le=sd.clear_tcc_le,
+        lwp=sd.clear_lwp_max_g_m2, iwp=sd.clear_iwp_max_g_m2, cre=None,
+        label="This run's definition: " + sd.clear_text().replace(
+            ", tp < the run's precipitation threshold", ""))
+    VARIANT_COLORS["active"] = "#1b9e77"
+    return "active"
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--out-dir", type=Path, default=None,
@@ -653,6 +678,7 @@ def main(argv: list[str] | None = None) -> None:
     ov.add_run_args(p)
     opts = p.parse_args(argv)
     run = ov.run_from_args(opts)
+    check_variant = register_active_variant(run)
     hour_count_dir = run.out_dir(OUT_PRODUCT)
     out_dir = opts.out_dir or hour_count_dir / "clear_sky_sensitivity"
 
@@ -667,7 +693,8 @@ def main(argv: list[str] | None = None) -> None:
     A = accumulate(args)
     span = ov.span_tag(A["seasons"])
     df = build_table(A)
-    check_against_hourly_csvs(df, span, find_hourly_dir(hour_count_dir, opts.hourly_dir, run.domain.name))
+    check_against_hourly_csvs(df, span, find_hourly_dir(hour_count_dir, opts.hourly_dir, run.domain.name),
+                              variant=check_variant)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_dir / names(span)["csv"], index=False, float_format="%.4f")

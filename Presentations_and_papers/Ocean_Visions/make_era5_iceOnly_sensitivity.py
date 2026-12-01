@@ -206,10 +206,15 @@ def ice_only_hits(fields: dict, spec: dict, args: argparse.Namespace) -> np.ndar
     phase = fraction_phase_masks(fields["lwp_g_m2"], fields["iwp_g_m2"],
                                  args.liquid_fraction_min, ice_min,
                                  args.min_lwp, args.min_iwp)
-    hit = fields["base"] & (fields["tcc"] >= spec["tcc_min"]) & phase["ice"]
-    if spec["tp_max"] is not None:
-        rate = fields["rate_mm_hr"]                                   # mm hr-1
-        hit &= ~(np.isfinite(rate) & (rate >= spec["tp_max"]))
+    # fields["valid"], not fields["base"] (valid and tp < precip_rate_max): the
+    # precipitation test is applied below with the variant's own threshold, so
+    # one above precip_rate_max is honoured too. Identical results for every
+    # variant whose tp_max is None or at most precip_rate_max.
+    hit = fields["valid"] & (fields["tcc"] >= spec["tcc_min"]) & phase["ice"]
+    # An hour AT or above the threshold is dropped; a missing tp does not drop it.
+    tp_max = args.precip_rate_max if spec["tp_max"] is None else spec["tp_max"]   # mm hr-1
+    rate = fields["rate_mm_hr"]                                                     # mm hr-1
+    hit &= ~(np.isfinite(rate) & (rate >= tp_max))
     return hit
 
 
@@ -318,6 +323,26 @@ def write_readme(out_dir: Path, span: str, n_seasons: int) -> Path:
     return path
 
 
+def register_active_variant(run) -> str:
+    """Add this run's ice-only definition as an extra bar, when it is not Figure 7.
+
+    Returns the variant the hourly-CSV check compares with: "active" when the
+    run changed the ice-only definition (its hourly CSVs then use it), else
+    "fig7". The adjacent-hour rule here is this script's own one-hour carry,
+    written independently of scene_definitions.AdjacentHour, which the hourly
+    CSVs use, so the check also tests one implementation against the other.
+    """
+    sd = run.scenes
+    if sd is None or sd.ice_is_default():
+        return "fig7"
+    VARIANTS["active"] = dict(
+        tcc_min=sd.ice_tcc_min, persist=sd.ice_adjacent_hour,
+        ice_min=sd.ice_fraction_min, tp_max=sd.ice_tp_max_mm_hr,
+        label="This run's definition: " + sd.ice_text())
+    VARIANT_COLORS["active"] = "#1b9e77"
+    return "active"
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--out-dir", type=Path, default=None,
@@ -329,6 +354,7 @@ def main(argv: list[str] | None = None) -> None:
     ov.add_run_args(p)
     opts = p.parse_args(argv)
     run = ov.run_from_args(opts)
+    check_variant = register_active_variant(run)
     hour_count_dir = run.out_dir(OUT_PRODUCT)
     out_dir = opts.out_dir or hour_count_dir / "ice_only_sensitivity"
 
@@ -345,7 +371,7 @@ def main(argv: list[str] | None = None) -> None:
     df = build_table(A, VARIANTS)
     check_against_hourly_csvs(df, span, find_hourly_dir(hour_count_dir, opts.hourly_dir,
                                                         run.domain.name),
-                              column="ice_only", variant="fig7")
+                              column="ice_only", variant=check_variant)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_dir / names(span)["csv"], index=False, float_format="%.4f")

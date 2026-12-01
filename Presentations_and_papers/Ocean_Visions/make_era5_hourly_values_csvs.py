@@ -116,6 +116,7 @@ from cloud_temp_filter import (  # noqa: E402  shared cloud-temperature code
 
 import plot_lwp_histogram_by_surface_class as lwph  # noqa: E402
 from cloud_classification import fraction_phase_masks  # noqa: E402
+from scene_definitions import AdjacentHour, clear_sky_mask, ice_only_candidate, scene_defs  # noqa: E402
 from plot_dlr_by_phase import DEFAULT_CLEAR_TCC_MAX  # noqa: E402
 from plot_surface_class_timeseries import (  # noqa: E402
     season_layout,
@@ -209,6 +210,8 @@ def accumulate(args: argparse.Namespace) -> dict:
     n_state = {s: np.zeros((n_hour, n_slot), dtype=np.int32) for s in STATES}
     n_pl_hours = 0
     pl_matched = np.zeros(n_hour, dtype=bool)        # hour has pressure-level data
+    # Ice only with the adjacent-hour rule: neighbours across block edges.
+    adjacent = AdjacentHour(ds, use_step, args) if scene_defs(args).ice_adjacent_hour else None
 
     read_vars = ["tcc", args.liquid_var, "tciw", "tp", "siconc",
                  "msdwlwrf", "msdwlwrfcs", "sp", "t2m"]   # t2m: supercooled fallback
@@ -245,10 +248,14 @@ def accumulate(args: argparse.Namespace) -> dict:
         state = {
             "liquid_containing": kept & (f["liquid"] | f["mixed"]),
             "liquid_only": kept & f["liquid"],
-            "ice_only": kept & f["ice"],
-            # figure 7's clear sky: both paths at or below the floors
-            "clear_sky": valid & ~has_cloud & (tcc < DEFAULT_CLEAR_TCC_MAX) & ~raining,
+            # Ice only and clear sky from scene_definitions; the defaults are the
+            # earlier kept & IWP/CWP >= 0.90 and Figure 7's clear sky (both paths
+            # at or below the floors, tcc < DEFAULT_CLEAR_TCC_MAX = 0.05).
+            "ice_only": ice_only_candidate(args, tcc, lwp_g_m2, iwp_g_m2, rate_mm_hr),
+            "clear_sky": clear_sky_mask(args, tcc, lwp_g_m2, iwp_g_m2, rate_mm_hr),
         }
+        if adjacent is not None:
+            state["ice_only"] = adjacent.apply(sl.start, keep, state["ice_only"])
 
         # --- quantities ------------------------------------------------------
         t_liq = np.full(tcc.shape, np.nan)
@@ -446,7 +453,7 @@ Companion to ../era5_hour_count_csv/readME.txt, which describes the ERA5
 data, the filters, the surface classes and the plot colours. The hours and
 cloud types here are the same ones counted there.
 
-{readme_note(R.get("supercooled"))}{"" if R.get("supercooled") is None else chr(10) + FRACTIONS_README}
+{readme_note(R.get("supercooled"))}{"" if R.get("supercooled") is None else chr(10) + FRACTIONS_README}{"" if scene_defs(args).is_default() else chr(10) + scene_defs(args).readme_note()}
 
 1. LAYOUT
 ---------

@@ -44,6 +44,20 @@ LOGIN NODES
                  LWP after each cloud filter (make_era5_filter_stage_hours_lwp.py)
        Also, only when named: supercooled (see make_era5_supercooled_check.py)
                               clear_sky, ice_only (definition-sensitivity studies)
+
+   Clear-sky and ice-only definitions (--csvs only; default = Figure 7; details in
+   scene_definitions.py). A changed definition writes to its own tagged run folder:
+       --clear-tcc-max X  | --clear-tcc-le X     clear sky: tcc < X  |  tcc <= X
+       --clear-lwp-max X    --clear-iwp-max X    clear sky: LWP, IWP <= X g m-2 ("none" = no test)
+       --ice-tcc-min X                           ice only: tcc >= X
+       --ice-fraction-min X                      ice only: IWP/CWP >= X (liquid boundary stays 0.90)
+       --ice-tp-max X                            ice only: tp < X mm/hr
+       --ice-adjacent-hour                       ice only: also passes at t-1 h or t+1 h
+   e.g. ./submit.sh --region Rui-region --years 2014-2024 --csvs all \
+            --ice-fraction-min 0.99 --ice-tp-max 0.01 --ice-adjacent-hour
+   The UTQ netCDF (netcdf) keeps the Figure 7 phase split of its overcast hours.
+   Adding clear_sky,ice_only to the list draws this run's definition as an extra
+   bar and checks it against the hourly CSVs.
                               surface_class (figures 1-6 of plot_surface_class_timeseries.ipynb,
                               1 Aug - 31 Mar, + daily area share per class; see
                               make_era5_surface_class_timeseries.py)

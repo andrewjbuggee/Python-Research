@@ -18,6 +18,8 @@
 #                   on with GDEX, so liquid-containing statistics keep only cloud
 #                   temperature < 0 C)
 #   OUTDIR       run folder; each script writes below it, via OV_RESULTS_ROOT
+#   SCENE_*      optional clear-sky / ice-only thresholds (submit.sh --clear-*/--ice-*),
+#                exported as OV_* for scene_definitions.py
 set -euo pipefail
 
 source "$HOME/.era5_casper_env"
@@ -59,6 +61,12 @@ export OV_REPO_ROOT="$REPO_ROOT"
 export OV_RESULTS_ROOT="$OUTDIR"
 [ -n "${CELL_WEIGHTING:-}" ] && export OV_CELL_WEIGHTING="$CELL_WEIGHTING"
 [ -n "${SUPERCOOLED_ONLY:-}" ] && export OV_SUPERCOOLED_ONLY="$SUPERCOOLED_ONLY"
+# Clear-sky / ice-only definitions from submit.sh (scene_definitions.py reads OV_*).
+for v in CLEAR_TCC_MAX CLEAR_TCC_LE CLEAR_LWP_MAX CLEAR_IWP_MAX \
+         ICE_TCC_MIN ICE_FRACTION_MIN ICE_TP_MAX ICE_ADJACENT_HOUR; do
+  val="$(printenv "SCENE_$v" || true)"
+  if [ -n "$val" ]; then export "OV_$v=$val"; fi
+done
 
 echo "==== $(date -u +%Y-%m-%dT%H:%M:%SZ)  job ${PBS_JOBID:-interactive} ===="
 echo "host      : $(hostname)"
