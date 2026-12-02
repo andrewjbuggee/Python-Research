@@ -199,6 +199,15 @@ products:
     datastream: epcmetM1.b1
     variables: [tbrg_precip_total]
 
+  met_M1:
+    description: Surface air temperature (degC), relative humidity (%) and pressure (kPa), 1-min means from the surface met station (MET), Scripps Pier (M1)
+    # For the lifting condensation level and the coupled / decoupled test (cloud base within 150 m of the LCL;
+    # Jones et al. 2011, as used for the low-cloud periods of Dedrick et al. 2026) in the MATLAB live script
+    # Matlab-Research/EPCAPE/ACI_exploration/aci_exploration_sw_transmittance.mlx (added 1 Dec 2026).
+    datastream: epcmetM1.b1
+    variables: [temp_mean, rh_mean, atmos_pressure]
+    optional_variables: [wspd_vec_mean, wdir_vec_mean]
+
   rain_mwrret2_M1:
     description: Rain intensity carried in the MWRRET v2 files (from the MWR3C's own rain sensor, epcmwr3cM1.b1), Scripps Pier (M1)
     datastream: epcmwrret2turnM1.c1
