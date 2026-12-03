@@ -18,6 +18,50 @@ Examples (run from the EPCAPE folder)
   python comparisons/seasonal_averages/download_data.py --only rain_ld_M1 rain_ld_S2
   python comparisons/seasonal_averages/download_data.py --skip-ucsd --no-combine
 
+HOW TO DOWNLOAD A NEW ARM DATASET OR VARIABLE
+  This script never hard-codes a datastream or a variable name. It only loops over
+  product *names*; each name is looked up in EPCAPE/config.yaml (under ``products:``),
+  which says which datastream to fetch and which variables to keep. So:
+
+  Step 1. Define the product in EPCAPE/config.yaml, e.g. for the MICROBASE VAP:
+
+        products:
+          microbase_M1:                       # the product name you will type below
+            description: one line saying what it is and which site
+            datastream: epcmicrobaseM1.c1     # <site prefix 'epc'><name><facility 'M1'>.<level 'c1'>
+            variables: [var_a, var_b]         # REQUIRED names; must exist in every file
+            optional_variables: [var_c]       # (optional key) kept if present, skipped if absent
+            # layout: per_launch              # (optional key) only for one-file-per-launch data (sondes)
+
+      - Datastream names and variable names are listed on the ARM Data Discovery page
+        (https://adc.arm.gov/discovery/) for the datastream, or read them from one
+        downloaded file with ``ncdump -h <file>.nc``.
+      - Names are matched case-insensitively. Each variable's qc_<name> companion, the
+        time/location variables and coordinate variables are added automatically.
+      - A misspelled or non-existent REQUIRED variable stops the run before any bulk
+        transfer and prints the variables that do exist. That error is the quickest way
+        to see a datastream's variable list: put a guess in ``variables`` and rerun.
+      - Time-height variables (e.g. profiles of LWC/IWC) are far larger than scalars.
+        The MICROBASE datastream is ~670 MB/day at NSA; check the size of ONE file
+        first and download a short window with --start/--end before the full campaign.
+
+  Step 2. Download it by name (no code change needed):
+
+        python comparisons/seasonal_averages/download_data.py --only microbase_M1 \
+            --skip-ucsd --start 2023-02-15 --end 2023-02-17        # 3-day test
+
+      Then drop --start/--end (defaults to the campaign dates in config.yaml) for all of it.
+      Downloaded files land in <data folder>/arm_subset/<product name>/ and the merged
+      campaign file in <data folder>/processed/ (``--no-combine`` skips the merge).
+
+  Step 3. To add a variable to a product that is already downloaded: add it to
+      ``variables`` in config.yaml, then rerun with ``--overwrite``. Without
+      --overwrite the script refuses to mix files that have different variable lists.
+
+  Step 4. (Only to include the product in the default "everything" run) add its name
+      to SEASONAL_PRODUCTS below, with a comment naming the spreadsheet row it serves.
+      Products not in that list are still reachable with ``--only``.
+
 Approximate volume for the whole campaign (server-side subsets): KAZR-ARSCL
 ~0.5-0.7 GB, ceilometer ~0.2 GB, everything else < 0.1 GB each; UCSD files
 ~0.3 GB. The first file of each ARM datastream is fetched complete once to
@@ -46,6 +90,10 @@ from EPCAPE.comparisons.seasonal_averages.sources import (  # noqa: E402
     reduce_arscl_top_source,
 )
 
+# Product NAMES run by default (no --only). Each must be defined under ``products:`` in
+# EPCAPE/config.yaml, which holds the datastream and variable list; to add a product or a
+# variable, edit config.yaml (see "HOW TO DOWNLOAD A NEW ARM DATASET" in the docstring above)
+# and, only if it should be in the default run, append its name here.
 # Ordered smallest download first, so the quick products are usable early.
 # Spreadsheet rows each product serves (Cloud&MetQuantities sheet):
 SEASONAL_PRODUCTS = [
@@ -97,6 +145,8 @@ def main(argv=None) -> int:
     c_start, c_end = campaign_dates(cfg)
     start = as_date(args.start) if args.start else c_start
     end = as_date(args.end) if args.end else c_end
+    # --only overrides the default list; any name defined in config.yaml works, even if it
+    # is not in SEASONAL_PRODUCTS. get_product() below raises KeyError for an unknown name.
     names = args.only or SEASONAL_PRODUCTS
     problems = {}
 

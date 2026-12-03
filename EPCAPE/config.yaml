@@ -145,6 +145,22 @@ products:
     layout: reduce_top_source
     variables: [cloud_source_flag, cloud_layer_top_height]
 
+  microbase_M1:
+    description: MICROBASE cloud microphysics VAP (time-height LWC, IWC, liquid and ice effective radius; radar, ceilometer, MPL, MWR and sondes), Scripps Pier (M1)
+    datastream: epcmicrobaseM1.c1
+    # Variable names from the ARM Data Discovery page for epcmicrobaseM1.c1 (checked 2 Dec 2026); the same
+    # four names exist in nsamicrobaseC1.c1 (northSlope_alaska_doeARM/scripts/reduce_microbase.py).
+    # Time-height fields (21600 times x 596 heights per day). EPCAPE sizes, measured 2 Dec 2026: a complete
+    # file is 670 MB/day and ARM's uncompressed subset of these variables (+ qc_) 412 MB/day, ~150 GB/campaign.
+    #   python download_data/download_arm.py microbase_M1 --start 2023-02-15 --end 2023-02-17 --workers 2
+    # Not in SEASONAL_PRODUCTS, so seasonal_averages/download_data.py skips it. Do not run combine_product.py
+    # on the whole campaign: the merged time-height arrays would be ~150 GB uncompressed in memory.
+    variables: [liquid_water_content, ice_water_content, liquid_effective_radius, ice_effective_radius]
+    # Each 412 MB/day subset is rewritten as lossless compressed netCDF-4 right after download
+    # (download_data/compress.py): 1.1-9.0 MB/day on 2023-02-15..17, every value identical.
+    # The transfer from ARM is still 412 MB/day. Override with --no-compress.
+    compress: true
+
   pblh_thermo_M1:
     description: PBL height best estimate from thermodynamic profiles (PBLHTTHERMO, machine learning), Scripps Pier (M1); km above ground
     datastream: epcpblhtthermoM1.c1

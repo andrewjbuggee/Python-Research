@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .arm_files import NETCDF_LOCK, list_local, looks_like_netcdf
 from .armlive import ArmLiveClient, ArmLiveError, FileNotAvailable, ServerBusy, citation
+from .compress import CompressionError, compress_in_place, is_compressed
 from .config import Machine, Product, active_machine
 from .credentials import get_credentials
 
@@ -43,6 +44,10 @@ class SyncResult:
     failed: Dict[str, str] = field(default_factory=dict)
     fallbacks: Dict[str, str] = field(default_factory=dict)  # subset locally, with the reason
     bytes_downloaded: int = 0
+    # Size on disk of the files downloaded in this run after compression (equals
+    # bytes_downloaded when compression is off).
+    bytes_stored: int = 0
+    compressed_existing: int = 0  # files already on disk that this run compressed
     variables: Optional[List[str]] = None
     full_file_bytes: Optional[int] = None  # size of one complete file, for comparison
     source: str = "armlive"  # or "archive"
@@ -125,8 +130,12 @@ def sync_product(
     overwrite: bool = False,
     dry_run: bool = False,
     log: Callable[[str], None] = print,
+    compress: Optional[int] = None,
 ) -> SyncResult:
+    """`compress`: deflate level 1-9, 0 to switch compression off, or None to use
+    the product's `compress:` setting from config.yaml."""
     machine = machine or active_machine()
+    level = product.compress if compress is None else (compress or None)
     in_place = _archive_result(machine, product.datastream, start, end, log)
     if in_place:
         return in_place
@@ -169,6 +178,7 @@ def sync_product(
         log,
         core=core,
         full_dir=machine.full_dir(product.datastream),
+        compress=level,
     )
     result.full_file_bytes = full_bytes
     return result
@@ -185,7 +195,9 @@ def sync_datastream(
     overwrite: bool = False,
     dry_run: bool = False,
     log: Callable[[str], None] = print,
+    compress: Optional[int] = None,
 ) -> SyncResult:
+    """`compress`: deflate level 1-9 to compress each complete file after download; None/0 = off."""
     machine = machine or active_machine()
     in_place = _archive_result(machine, datastream, start, end, log)
     if in_place:
@@ -201,7 +213,9 @@ def sync_datastream(
     manifest = _load_manifest(dest)
     manifest.update(datastream=datastream, product=None, variables=None)
     manifest["citation"] = citation(datastream, start, end) or manifest.get("citation")
-    return _download_all(client, names, dest, None, overwrite, workers, manifest, start, end, log)
+    return _download_all(
+        client, names, dest, None, overwrite, workers, manifest, start, end, log, compress=compress or None
+    )
 
 
 # -- helpers ---------------------------------------------------------------
@@ -288,6 +302,7 @@ def _download_all(
     log,
     core: Sequence[str] = (),
     full_dir: Optional[Path] = None,
+    compress: Optional[int] = None,
 ) -> SyncResult:
     dest.mkdir(parents=True, exist_ok=True)
     for stale in dest.glob("*.part"):
@@ -305,8 +320,24 @@ def _download_all(
             todo.append(name)
     if result.skipped:
         log(f"{len(result.skipped)} files are already here and will be skipped.")
+    if compress and result.skipped:
+        # Files from an earlier run without compression (or one stopped between
+        # download and compression): compress them now, so a resumed run leaves
+        # the whole folder in one format. A failure here keeps the original file.
+        for name in result.skipped:
+            path = dest / name
+            if is_compressed(path):
+                continue
+            try:
+                before, after = compress_in_place(path, compress)
+            except CompressionError as exc:
+                log(f"  {exc}")
+                continue
+            files_record[name]["stored_bytes"] = after
+            result.compressed_existing += 1
+            log(f"  compressed existing {name}: {before / 1e6:.1f} MB -> {after / 1e6:.2f} MB")
     if not todo:
-        _save_manifest(dest, manifest, start, end, result)
+        _save_manifest(dest, manifest, start, end, result, workers=workers)
         return result
 
     def fetch(name: str, allow_fallback: bool = True) -> dict:
@@ -351,6 +382,21 @@ def _download_all(
             note += f"; file has no {', '.join(missing)}"
         return {"bytes": nbytes, "note": note}
 
+    def fetch_and_store(name: str, allow_fallback: bool = True) -> dict:
+        """fetch(), then compress the saved file when compression is on. Runs in the
+        download threads; compress_in_place holds NETCDF_LOCK, so with several
+        workers the compressions take turns while the downloads overlap."""
+        info = fetch(name, allow_fallback)
+        info["stored_bytes"] = info["bytes"]
+        if compress:
+            try:
+                _, info["stored_bytes"] = compress_in_place(dest / name, compress)
+            except CompressionError as exc:
+                # The uncompressed file is complete and stays (it is skipped, and
+                # compressed, by the next run). Reported as failed so it is noticed.
+                raise CompressionError(f"downloaded, but {exc}") from None
+        return info
+
     total, done = len(todo), 0
 
     def record(name: str, info: Optional[dict] = None, error: Optional[BaseException] = None) -> None:
@@ -359,14 +405,18 @@ def _download_all(
         if error is None:
             result.downloaded.append(name)
             result.bytes_downloaded += info["bytes"]
+            result.bytes_stored += info.get("stored_bytes", info["bytes"])
             files_record[name] = {
-                "bytes": info["bytes"],
+                "bytes": info["bytes"],  # as transferred from ARM Live
+                "stored_bytes": info.get("stored_bytes", info["bytes"]),  # on disk, after any compression
                 "downloaded_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             }
             if info.get("note"):
                 files_record[name]["note"] = info["note"]
                 result.fallbacks[name] = info["note"]
                 log(f"[{done:>4}/{total}] {name}  {info['bytes'] / 1e6:6.2f} MB  ({info['note']})")
+            elif compress:
+                log(f"[{done:>4}/{total}] {name}  {info['bytes'] / 1e6:6.2f} MB -> {info['stored_bytes'] / 1e6:6.2f} MB compressed")
             else:
                 log(f"[{done:>4}/{total}] {name}  {info['bytes'] / 1e6:6.2f} MB")
         elif isinstance(error, FileNotAvailable):
@@ -382,16 +432,16 @@ def _download_all(
     # so no fallback: that keeps a broken subset service from silently turning
     # into complete downloads of every file.
     try:
-        record(todo[0], fetch(todo[0], allow_fallback=todo[0] != names[0]))
+        record(todo[0], fetch_and_store(todo[0], allow_fallback=todo[0] != names[0]))
     except FileNotAvailable as exc:
         record(todo[0], error=exc)
     except Exception:
-        _save_manifest(dest, manifest, start, end, result)
+        _save_manifest(dest, manifest, start, end, result, workers=workers)
         raise
 
     pool = ThreadPoolExecutor(max_workers=max(1, int(workers)))
     try:
-        futures = {pool.submit(fetch, name): name for name in todo[1:]}
+        futures = {pool.submit(fetch_and_store, name): name for name in todo[1:]}
         for future in as_completed(futures):
             name = futures[future]
             try:
@@ -399,13 +449,13 @@ def _download_all(
             except Exception as exc:  # recorded per file; the run continues
                 record(name, error=exc)
             if done % 25 == 0:
-                _save_manifest(dest, manifest, start, end, result, final=False)
+                _save_manifest(dest, manifest, start, end, result, final=False, workers=workers)
     except KeyboardInterrupt:
         pool.shutdown(wait=False, cancel_futures=True)
-        _save_manifest(dest, manifest, start, end, result)
+        _save_manifest(dest, manifest, start, end, result, workers=workers)
         raise
     pool.shutdown(wait=True)
-    _save_manifest(dest, manifest, start, end, result)
+    _save_manifest(dest, manifest, start, end, result, workers=workers)
     return result
 
 
@@ -419,7 +469,19 @@ def _load_manifest(dest: Path) -> dict:
     return {}
 
 
-def _save_manifest(dest: Path, manifest: dict, start, end, result: SyncResult, final: bool = True) -> None:
+def _save_manifest(
+    dest: Path,
+    manifest: dict,
+    start,
+    end,
+    result: SyncResult,
+    final: bool = True,
+    workers: Optional[int] = None,
+) -> None:
+    # Each finished run appends one record to manifest["runs"]. `workers` and
+    # `failed_reasons` were added 2 Dec 2026 so a run with parallel downloads leaves
+    # evidence of how many requests were in flight and what the server answered
+    # for each failed file (the 2026-10-06 502/503 failures left neither).
     if final:
         manifest.setdefault("runs", []).append(
             {
@@ -431,6 +493,8 @@ def _save_manifest(dest: Path, manifest: dict, start, end, result: SyncResult, f
                 "skipped": len(result.skipped),
                 "unavailable": result.unavailable,
                 "failed": sorted(result.failed),
+                "failed_reasons": dict(sorted(result.failed.items())),  # already token-redacted
+                "workers": workers,
             }
         )
     dest.mkdir(parents=True, exist_ok=True)

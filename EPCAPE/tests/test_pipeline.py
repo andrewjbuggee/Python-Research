@@ -329,3 +329,84 @@ def test_command_line_end_to_end(env, server):
 
     missing = run("download_data/combine_product.py", "cbh_ceil_S2", "--start", str(START), "--end", str(END))
     assert missing.returncode == 2 and "python download_data/download_arm.py cbh_ceil_S2" in missing.stderr
+
+
+def test_command_line_writes_a_log_with_retries_and_no_token(env, server):
+    """download_arm.py saves its output, with timestamps, to a log file; retry lines
+    keep the HTTP status; the run record in manifest.json has workers and failure reasons."""
+    server.fail_next.update(mod=1)  # one HTTP 503 from the subset service, then success
+    log_path = env / "test_run.log"
+    down = subprocess.run(
+        [sys.executable, "download_data/download_arm.py", "cbh_ceil_M1", "--start", str(START),
+         "--end", str(END), "--workers", "2", "--log-file", str(log_path)],
+        cwd=REPO, env=dict(os.environ), capture_output=True, text=True, timeout=300,
+    )
+    assert down.returncode == 0, down.stdout + down.stderr
+    text = log_path.read_text()
+    assert "Workers (parallel downloads): 2" in text
+    assert "HTTP 503" in text and "retrying in" in text
+    assert f"Done: {N_FILES} downloaded" in text
+    assert TOKEN not in text
+    runs = json.loads((env / "data" / "arm_subset" / "cbh_ceil_M1" / "manifest.json").read_text())["runs"]
+    assert runs[-1]["workers"] == 2 and runs[-1]["failed_reasons"] == {}
+
+
+def test_compression_is_lossless_and_compresses_existing_files(env, server, archive):
+    """With compression on, every subset file ends up netCDF-4 (HDF5) and holds exactly
+    the values and attributes of the uncompressed download; files left uncompressed by an
+    earlier run are compressed when a later run skips them."""
+    from EPCAPE.download_data.compress import compress_in_place, is_compressed
+
+    # 1. download uncompressed, keep a copy of each file to compare against
+    plain = sync_product(PRODUCT, START, END, machine=active_machine(), client=client(), log=quiet)
+    assert plain.ok
+    dest = active_machine().subset_dir(PRODUCT.name)
+    reference = env / "reference"
+    shutil.copytree(dest, reference)
+    assert not any(is_compressed(p) for p in dest.glob("*.nc"))
+
+    # 2. a second run with compression downloads nothing but compresses what is there
+    again = sync_product(PRODUCT, START, END, machine=active_machine(), client=client(), log=quiet, compress=4)
+    assert again.ok and not again.downloaded and again.compressed_existing == N_FILES
+
+    # 3. delete two files; a third run downloads them and compresses them on arrival
+    for p in sorted(dest.glob("*.nc"))[:2]:
+        p.unlink()
+    third = sync_product(PRODUCT, START, END, machine=active_machine(), client=client(), log=quiet, compress=4)
+    assert third.ok and len(third.downloaded) == 2 and third.bytes_stored > 0
+    runs = json.loads((dest / "manifest.json").read_text())
+    for name in third.downloaded:
+        assert runs["files"][name]["stored_bytes"] == (dest / name).stat().st_size
+
+    # every file: compressed, identical to the plain download in values and attributes
+    for ref in sorted(reference.glob("*.nc")):
+        new = dest / ref.name
+        assert is_compressed(new)
+        with netCDF4.Dataset(str(ref)) as a, netCDF4.Dataset(str(new)) as b:
+            a.set_auto_maskandscale(False)
+            b.set_auto_maskandscale(False)
+            assert set(a.variables) == set(b.variables)
+            for v in a.variables:
+                assert a[v].ncattrs() == b[v].ncattrs()
+                assert np.array_equal(a[v][...], b[v][...], equal_nan=a[v].dtype.kind == "f")
+
+    # compressing an already-compressed file is a no-op
+    one = next(dest.glob("*.nc"))
+    size = one.stat().st_size
+    assert compress_in_place(one) == (size, size)
+
+
+def test_product_compress_setting_is_read_from_config():
+    from EPCAPE.download_data.config import get_product
+
+    cfg = {"products": {
+        "a": {"datastream": "x.b1", "compress": True},
+        "b": {"datastream": "x.b1", "compress": 7},
+        "c": {"datastream": "x.b1"},
+        "d": {"datastream": "x.b1", "compress": 12},
+    }}
+    assert get_product("a", cfg).compress == 4
+    assert get_product("b", cfg).compress == 7
+    assert get_product("c", cfg).compress is None
+    with pytest.raises(ValueError):
+        get_product("d", cfg)

@@ -138,7 +138,14 @@ class ArmLiveClient:
                         f"{what}: giving up after {attempt} attempts ({self.redact(exc)})"
                     ) from None
                 wait = min(60.0, self.backoff * 2 ** (attempt - 1))
-                self.log(f"  {what}: {type(exc).__name__}, retrying in {wait:.0f} s")
+                # Log the message itself (e.g. "HTTP 503 from ARM Live mod"), not just the
+                # exception class: the class name alone ("_Transient") hid which HTTP status
+                # the server sent when parallel subset requests failed on 2026-10-06.
+                # redact() strips the access token in case the message contains the URL.
+                self.log(
+                    f"  {what}: attempt {attempt}/{self.max_retries} failed "
+                    f"({type(exc).__name__}: {self.redact(exc)}), retrying in {wait:.0f} s"
+                )
                 time.sleep(wait)
             except requests.RequestException as exc:  # messages can contain the URL, i.e. the token
                 raise ArmLiveError(f"{what}: {self.redact(exc)}") from None

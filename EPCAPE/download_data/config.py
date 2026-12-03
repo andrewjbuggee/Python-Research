@@ -109,6 +109,22 @@ class Product:
     # Kept when the datastream has them, skipped silently when it does not
     # (ancillary fields whose names or presence vary between VAP versions).
     optional_variables: List[str] = field(default_factory=list)
+    # Deflate level 1-9 for lossless compression of each file after download
+    # (download_data/compress.py), or None to keep ARM's uncompressed netCDF-3.
+    # Set with `compress: true` (level 4) or `compress: <level>` in config.yaml.
+    compress: Optional[int] = None
+
+
+def _compress_level(value, name: str) -> Optional[int]:
+    """config.yaml `compress:` -> deflate level. true -> 4, false/absent -> None, 1-9 -> itself."""
+    if value is None or value is False:
+        return None
+    if value is True:
+        return 4
+    level = int(value)
+    if not 1 <= level <= 9:
+        raise ValueError(f"Product {name!r}: compress must be true/false or a level 1-9, not {value!r}")
+    return level
 
 
 def get_product(name: str, cfg: Optional[dict] = None) -> Product:
@@ -128,4 +144,5 @@ def get_product(name: str, cfg: Optional[dict] = None) -> Product:
         variables=[str(v).strip() for v in (p.get("variables") or [])],
         description=str(p.get("description", "")),
         optional_variables=[str(v).strip() for v in (p.get("optional_variables") or [])],
+        compress=_compress_level(p.get("compress"), name),
     )
