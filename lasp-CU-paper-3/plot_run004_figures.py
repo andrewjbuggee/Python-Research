@@ -315,7 +315,9 @@ def print_droplet_size_correlation_table(predictors: dict) -> None:
 def plot_profiles_at_percentiles(pred, pred_std, true, h5_idx, h5_path,
                                   per_sample_rmse, out_path,
                                   percentiles=DEFAULT_PERCENTILES,
-                                  pick_seed=None, pick_jitter_pct=1.0):
+                                  pick_seed=None, pick_jitter_pct=1.0,
+                                  axis_label_fontsize=None,
+                                  axis_tick_fontsize=None):
     """Build z-grid per sample and reuse plot_percentile_panel.
 
     pick_seed=None gives the deterministic closest-rank pick at each target
@@ -351,7 +353,9 @@ def plot_profiles_at_percentiles(pred, pred_std, true, h5_idx, h5_path,
                                      seed=pick_seed,
                                      jitter_pct=pick_jitter_pct)
     plot_percentile_panel(pred, pred_std, true, z_packed, selected,
-                           median_rmse_per_level, out_path, dpi=DPI)
+                           median_rmse_per_level, out_path, dpi=DPI,
+                           axis_label_fontsize=axis_label_fontsize,
+                           axis_tick_fontsize=axis_tick_fontsize)
     return selected
 
 

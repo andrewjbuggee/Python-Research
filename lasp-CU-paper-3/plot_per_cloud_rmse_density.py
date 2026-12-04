@@ -106,7 +106,13 @@ DENSITY_CMAP = PALE_CMAP          # set by --cmap in main()
 Y_MAX_UM = 3.0                    # set by --ymax in main(); <= 0 → no limit
 Y_TICK_STEP_UM = 0.5
 
-MARKER_SIZE = 4          # points², a little smaller than the original s=6
+# Colour-bar font sizes (points). Module-level so a caller can override them
+# before plotting (plot_run_figures_profile_tau.py does, from the
+# --cbar-*-fontsize flags that 14_evaluate_model.py passes).
+CBAR_LABEL_FONTSIZE_PT = 8.0
+CBAR_TICK_FONTSIZE_PT = 7.5
+
+MARKER_SIZE = 4         # points², a little smaller than the original s=6
                          # because colour now carries the density information
 
 
@@ -193,8 +199,9 @@ def _finish(fig, axes, sc, out_path: Path) -> None:
     plt.tight_layout(rect=(0, 0, 0.92, 1))       # leave room for the colour bar
     cax = fig.add_axes((0.935, 0.12, 0.015, 0.76))
     cb = fig.colorbar(sc, cax=cax)
-    cb.set_label('point density (fraction of panel peak)', fontsize=8)
-    cb.ax.tick_params(labelsize=7.5)
+    cb.set_label('point density (fraction of panel peak)',
+                 fontsize=CBAR_LABEL_FONTSIZE_PT)
+    cb.ax.tick_params(labelsize=CBAR_TICK_FONTSIZE_PT)
     fig.savefig(out_path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
 

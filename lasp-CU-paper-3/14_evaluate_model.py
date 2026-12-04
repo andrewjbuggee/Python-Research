@@ -35,6 +35,27 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 
+# ─── Figure font sizes (points) ──────────────────────────────────────────
+# Edit these and rerun. They are passed to plot_run_figures_profile_tau.py,
+# which applies them to every figure it writes (on top of the shared serif
+# styles in plot_run004_figures.setup_style_paper and
+# plot_per_level_error_percentiles.setup_style, whose own defaults are left
+# untouched so the published run_004 scripts are unchanged).
+# Set any of them to None to keep that style's original size.
+#   previous sizes: axis labels 8.5 (paper figs) / 9 (per-level, profiles),
+#                   axis ticks 8, colour-bar label 8, colour-bar ticks 7.5
+AXIS_LABEL_FONTSIZE_PT = 10      # x / y axis labels
+AXIS_TICK_FONTSIZE_PT = 10       # x / y tick-mark labels
+CBAR_LABEL_FONTSIZE_PT = 12      # colour-bar label (density figures only)
+CBAR_TICK_FONTSIZE_PT = 12       # colour-bar tick-mark labels (density figures only)
+
+# profiles_true_vs_pred_percentiles.png only. That figure is 15" × 9", vs 6.9"
+# wide for the others, so once both are shrunk to page width a given point size
+# looks ~2.2× smaller here (15 / 6.9 ≈ 2.2): ~22 pt here ≈ 10 pt on the paper
+# figures. None = inherit the matplotlib defaults in effect at plot time.
+PROFILES_AXIS_LABEL_FONTSIZE_PT = 22   # x / y axis labels
+PROFILES_AXIS_TICK_FONTSIZE_PT = 22    # x / y tick-mark labels
+
 
 def selected_run_dir(tag: str | None, run_dir: str | None) -> Path:
     """--run-dir if given, else the run step 13 selected for --tag."""
@@ -63,6 +84,15 @@ def main() -> int:
         cmd += ['--refresh']
     if args.device:
         cmd += ['--device', args.device]
+    # Font sizes from the constants at the top of this file (None = no override).
+    for flag, size_pt in (('--axis-label-fontsize', AXIS_LABEL_FONTSIZE_PT),
+                          ('--axis-tick-fontsize', AXIS_TICK_FONTSIZE_PT),
+                          ('--cbar-label-fontsize', CBAR_LABEL_FONTSIZE_PT),
+                          ('--cbar-tick-fontsize', CBAR_TICK_FONTSIZE_PT),
+                          ('--profiles-axis-label-fontsize', PROFILES_AXIS_LABEL_FONTSIZE_PT),
+                          ('--profiles-axis-tick-fontsize', PROFILES_AXIS_TICK_FONTSIZE_PT)):
+        if size_pt is not None:
+            cmd += [flag, str(size_pt)]
     print('running:', ' '.join(cmd))
     return subprocess.call(cmd, cwd=REPO)
 

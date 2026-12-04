@@ -63,6 +63,62 @@ COLOR_TAU_HIST    = '#009E73'   # bluish green
 COLOR_CROSS       = '#882255'   # deep magenta
 
 
+# ─── Font-size overrides ─────────────────────────────────────────────────
+def apply_font_overrides(axis_label_pt: float | None,
+                         axis_tick_pt: float | None,
+                         cbar_label_pt: float | None,
+                         cbar_tick_pt: float | None) -> None:
+    """Make every figure this script writes use the given font sizes (points).
+
+    Every plotting function used here starts by calling a shared style function
+    (plot_run004_figures.setup_style_paper or
+    plot_per_level_error_percentiles.setup_style), and those overwrite
+    plt.rcParams. So setting rcParams once here would be undone. Instead each
+    module's reference to its style function is swapped for a wrapper that calls
+    the original and then applies the overrides. The swap only lasts for this
+    Python process: the style functions' own defaults, and so the published
+    run_004 scripts, are unchanged. None = keep that style's original size.
+
+    Axis labels and tick labels are not given explicit sizes anywhere in these
+    figures, so rcParams 'axes.labelsize' / '[xy]tick.labelsize' control them.
+    The colour bar (density figures only) sets its sizes explicitly, from
+    plot_per_cloud_rmse_density.CBAR_*_FONTSIZE_PT, which are set here.
+    """
+    import plot_run004_figures as p004
+    import plot_per_level_error_percentiles as ppl
+    import plot_per_cloud_rmse_density as pdens
+
+    rc: dict[str, float] = {}
+    if axis_label_pt is not None:
+        rc['axes.labelsize'] = axis_label_pt
+    if axis_tick_pt is not None:
+        rc['xtick.labelsize'] = axis_tick_pt
+        rc['ytick.labelsize'] = axis_tick_pt
+
+    def _with_overrides(style_fn):
+        def wrapped() -> None:
+            style_fn()                    # original serif style
+            plt.rcParams.update(rc)       # then the requested sizes
+        return wrapped
+
+    paper = _with_overrides(p004.setup_style_paper)
+    one_col = _with_overrides(ppl.setup_style)
+    # Every name a style function is looked up under at call time:
+    p004.setup_style_paper = paper          # plot_paper_4panel / _6panel
+    pdens.setup_style_paper = paper         # density 4- / 6-panel
+    p004.setup_style_ieee_1col = one_col    # plot_run004_figures.main only
+    ppl.setup_style = one_col
+    # The percentile-profile figure calls no style function; it gets its own
+    # sizes from --profiles-axis-*-fontsize instead (see main()).
+    globals()['setup_style_paper'] = paper          # plot_tau_diagnostics
+    globals()['setup_style_ieee_1col'] = one_col    # per-level figure in main()
+
+    if cbar_label_pt is not None:
+        pdens.CBAR_LABEL_FONTSIZE_PT = cbar_label_pt
+    if cbar_tick_pt is not None:
+        pdens.CBAR_TICK_FONTSIZE_PT = cbar_tick_pt
+
+
 # ─── Inference on the run's saved test split ─────────────────────────────
 def _run_inference(run_dir: Path, h5_override: str | None,
                    device_arg: str | None, seed: int = 42) -> dict:
@@ -251,11 +307,23 @@ def parse_args():
     p.add_argument('--pick-jitter-pct', type=float, default=1.0)
     p.add_argument('--profiles-output',
                    default='profiles_true_vs_pred_percentiles.png')
+    # Font sizes in points; omitted = keep the shared style's default.
+    # 14_evaluate_model.py sets these from the constants at its top.
+    p.add_argument('--axis-label-fontsize', type=float, default=None)
+    p.add_argument('--axis-tick-fontsize', type=float, default=None)
+    p.add_argument('--cbar-label-fontsize', type=float, default=None)
+    p.add_argument('--cbar-tick-fontsize', type=float, default=None)
+    # Separate sizes for profiles_true_vs_pred_percentiles.png, which is
+    # 15" × 9" (vs 6.9" wide for the paper figures) and so needs bigger points.
+    p.add_argument('--profiles-axis-label-fontsize', type=float, default=None)
+    p.add_argument('--profiles-axis-tick-fontsize', type=float, default=None)
     return p.parse_args()
 
 
 def main():
     args = parse_args()
+    apply_font_overrides(args.axis_label_fontsize, args.axis_tick_fontsize,
+                         args.cbar_label_fontsize, args.cbar_tick_fontsize)
 
     run_dir = Path(args.run_dir).resolve()
     if not run_dir.exists():
@@ -365,6 +433,8 @@ def main():
         percentiles=DEFAULT_PERCENTILES,
         pick_seed=args.pick_seed,
         pick_jitter_pct=args.pick_jitter_pct,
+        axis_label_fontsize=args.profiles_axis_label_fontsize,
+        axis_tick_fontsize=args.profiles_axis_tick_fontsize,
     )
     print(f'(3)  percentile profiles -> {out_profiles}')
     for sel in selected:

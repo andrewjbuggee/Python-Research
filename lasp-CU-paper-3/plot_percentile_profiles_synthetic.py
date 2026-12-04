@@ -560,8 +560,17 @@ def plot_percentile_panel(pred, pred_std, true_um, z_test_km,
                           selected: list[dict],
                           median_rmse_per_level: np.ndarray | None,   # kept for API stability; unused
                           out_path: Path,
-                          dpi: int = 500):
+                          dpi: int = 500,
+                          axis_label_fontsize: float | None = None,
+                          axis_tick_fontsize: float | None = None):
     """2x3 panel of true-vs-predicted droplet profiles.
+
+    axis_label_fontsize / axis_tick_fontsize (points) set the x/y axis-label
+    and tick-label sizes explicitly. None (the default) leaves them to whatever
+    plt.rcParams holds when this is called, which is the old behaviour, so the
+    training scripts that also call this function are unchanged. The figure is
+    15" × 9", so a given point size looks about 2.2× smaller here than on the
+    6.9"-wide paper figures once both are shrunk to page width.
 
     Each sample's prediction is shown with its own per-sample ±1 σ error bars
     (the network's own uncertainty estimate) — the previously-shown shaded
@@ -599,9 +608,13 @@ def plot_percentile_panel(pred, pred_std, true_um, z_test_km,
 
         ax.invert_yaxis()
         ax.grid(True, linestyle='--', linewidth=0.5, alpha=0.5)
-        ax.set_xlabel(r'$r_e$ ($\mu$m)')
+        # fontsize=None → matplotlib falls back to rcParams['axes.labelsize']
+        ax.set_xlabel(r'$r_e$ ($\mu$m)', fontsize=axis_label_fontsize)
         if k % 3 == 0:
-            ax.set_ylabel('Depth from cloud top (m)')
+            ax.set_ylabel('Depth from cloud top (m)',
+                          fontsize=axis_label_fontsize)
+        if axis_tick_fontsize is not None:
+            ax.tick_params(axis='both', labelsize=axis_tick_fontsize)
 
         ax.set_title(
             fr'{int(sel["percentile"])}th percentile  '
