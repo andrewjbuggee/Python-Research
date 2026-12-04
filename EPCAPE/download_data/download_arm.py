@@ -237,7 +237,9 @@ def _run(args, parser, cfg, machine, log: TeeLog) -> int:
         for name, why in sorted(result.failed.items()):
             log(f"  {name}: {why}")
     log(f"Files are in {result.directory}")
-    if args.product and not args.full and not args.datastream:
+    if args.product and not args.full and not args.datastream and not result.bytes_stored < result.bytes_downloaded:
+        # Not suggested for compressed products: those are the large time-height ones
+        # (MICROBASE: ~150 GB uncompressed per campaign) that combine_product cannot hold in memory.
         log(f"Next: python download_data/combine_product.py {args.product}")
     return 0 if result.ok else 1
 

@@ -382,11 +382,16 @@ def _download_all(
             note += f"; file has no {', '.join(missing)}"
         return {"bytes": nbytes, "note": note}
 
-    def fetch_and_store(name: str, allow_fallback: bool = True) -> dict:
-        """fetch(), then compress the saved file when compression is on. Runs in the
-        download threads; compress_in_place holds NETCDF_LOCK, so with several
-        workers the compressions take turns while the downloads overlap."""
-        info = fetch(name, allow_fallback)
+    def store(name: str, info: dict) -> dict:
+        """Compress a freshly downloaded file when compression is on.
+
+        Called from the MAIN thread only (on each finished download), never inside
+        the download threads. HDF5 switches off its error-stack printing per thread,
+        and only for the thread that initialised it, so creating the HDF5 file in a
+        worker thread printed a harmless but long "HDF5-DIAG ... Not an HDF5 file"
+        block for every file (first-month MICROBASE run, 3 Dec 2026). Compression
+        takes ~3 s against minutes per download, so doing it here does not slow the run:
+        the worker threads keep downloading meanwhile."""
         info["stored_bytes"] = info["bytes"]
         if compress:
             try:
@@ -432,7 +437,7 @@ def _download_all(
     # so no fallback: that keeps a broken subset service from silently turning
     # into complete downloads of every file.
     try:
-        record(todo[0], fetch_and_store(todo[0], allow_fallback=todo[0] != names[0]))
+        record(todo[0], store(todo[0], fetch(todo[0], allow_fallback=todo[0] != names[0])))
     except FileNotAvailable as exc:
         record(todo[0], error=exc)
     except Exception:
@@ -441,11 +446,11 @@ def _download_all(
 
     pool = ThreadPoolExecutor(max_workers=max(1, int(workers)))
     try:
-        futures = {pool.submit(fetch_and_store, name): name for name in todo[1:]}
+        futures = {pool.submit(fetch, name): name for name in todo[1:]}
         for future in as_completed(futures):
             name = futures[future]
             try:
-                record(name, future.result())
+                record(name, store(name, future.result()))  # download in a worker, compress here
             except Exception as exc:  # recorded per file; the run continues
                 record(name, error=exc)
             if done % 25 == 0:
