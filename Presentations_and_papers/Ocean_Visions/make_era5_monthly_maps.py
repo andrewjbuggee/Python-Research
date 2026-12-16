@@ -417,7 +417,8 @@ FILES
   Figure 6 draws season {season}/{(season + 1) % 100:02d}; figure 5 is the mean over all seasons.
   map_monthly_allSeasons (if present) is figure 6 averaged over all seasons: the
   fraction is the mean of the seasons' fractions, the LWP is pooled over every
-  liquid-containing hour, and the ice contours are of the mean concentration.
+  liquid-containing hour, and the ice contours are of the season-median
+  concentration, i.e. the median position of the 0.05 and 0.95 lines.
 """
     path = out_dir / "readME.txt"
     path.write_text(text)

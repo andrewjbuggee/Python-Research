@@ -879,7 +879,16 @@ def monthly_means_over_seasons(M: MapAnalysis) -> tuple:
         lwp_g_m2      pooled: summed LWP over all liquid-containing hours of that
                       month in every season / number of those hours, so a season
                       with more liquid cloud counts for more
-        siconc        mean over seasons of the monthly-mean concentration (0-1)
+        siconc        MEDIAN over seasons of the monthly-mean concentration (0-1),
+                      so that its 0.05 / 0.95 contours mark the typical (median)
+                      position of those lines. A cell is above the contour level in
+                      the median exactly when it is above it in more than half of
+                      the seasons (for an odd number of seasons). Contours of the
+                      MEAN concentration do not do this: concentration is bounded at
+                      1, so a few low-ice years pull the mean below 0.95 far inside
+                      the usual pack. Measured on Barrow, 2014/15-2024/25, November,
+                      0.95 line: the mean field puts it 1.3-2.2 deg N of its median
+                      position; the median field agrees to 0.02 deg.
         n_valid       valid hours summed over the seasons
 
     The per-season hour counts are recovered from the stored fraction
@@ -900,8 +909,15 @@ def monthly_means_over_seasons(M: MapAnalysis) -> tuple:
         n = ok.sum(axis=0)
         return np.where(n > 0, np.where(ok, x, 0.0).sum(axis=0) / np.maximum(n, 1), np.nan)
 
+    def season_median(x):
+        # Median over the seasons that have data; NaN where none do (land).
+        out = np.full(x.shape[1:], np.nan)
+        some = np.isfinite(x).any(axis=0)
+        out[some] = np.nanmedian(x[:, some], axis=0)
+        return out
+
     return (season_mean(frac), lwp,
-            season_mean(np.asarray(M.month_siconc_mean, dtype=float)), n_valid.sum(axis=0))
+            season_median(np.asarray(M.month_siconc_mean, dtype=float)), n_valid.sum(axis=0))
 
 
 def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
@@ -913,8 +929,8 @@ def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
 
     ``season`` is a season start year, or ``ALL_SEASONS`` ("mean") for the
     average over every season of the run (see monthly_means_over_seasons). The
-    ice contours are then those of the multi-season MEAN concentration, which
-    is not the mean position of each season's ice edge.
+    ice contours then mark the median position of each line over the seasons
+    (contours of the season-median concentration), and the legend says so.
 
     Top row: fraction of the month with liquid-containing cloud overhead, per
     cell, on the same black-to-white scale as the season maps -- a partly
@@ -941,6 +957,7 @@ def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
         when = (f"the {len(M.used)}-season average, {y0}/{(y0 + 1) % 100:02d} to "
                 f"{y1}/{(y1 + 1) % 100:02d}")
         stem = "map_monthly_allSeasons"
+        ice_word = "median sea ice concentration"
     else:
         if season not in M.used:
             raise ValueError(f"season {season} not in this run: {M.used}")
@@ -951,6 +968,7 @@ def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
         nv = M.month_n_valid[si]
         when = f"through the {season}/{(season + 1) % 100:02d} season"
         stem = f"map_monthly_{season}"
+        ice_word = "sea ice concentration"
 
     proj = _projection(M)
     panel_w = max(panel_h * projected_aspect(M) * 1.25, 1.6)
@@ -1003,8 +1021,8 @@ def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
                        ls=ICE_EDGE_STYLES[0], path_effects=_halo(2.8)),
                 Line2D([0], [0], color=ICE_EDGE_COLOR, lw=1.2,
                        ls=ICE_EDGE_STYLES[1], path_effects=_halo(2.8))],
-               [f"sea ice concentration {ice_levels[0]:g} (ice edge)",
-                f"sea ice concentration {ice_levels[1]:g} (full pack ice)"],
+               [f"{ice_word} {ice_levels[0]:g} (ice edge)",
+                f"{ice_word} {ice_levels[1]:g} (full pack ice)"],
                loc="lower left", bbox_to_anchor=(0.01, 0.005),
                fontsize=legend_fontsize, framealpha=0.95, ncol=2)
     fig.suptitle(f"{precip_banner(M.args)}\n"
