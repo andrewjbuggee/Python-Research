@@ -92,7 +92,7 @@ def gamma_ad_kg_per_m4(T_K, P_Pa):
 
     Follows from conservation of moist static energy along a saturated
     adiabat, c_p dT + g dz + L_v dq* = 0, so the condensate produced per
-    metre of ascent is dq_l/dz = (c_p / L_v)(Γ_d − Γ_m). Γ_m is the local
+    meter of ascent is dq_l/dz = (c_p / L_v)(Γ_d − Γ_m). Γ_m is the local
     moist-adiabatic lapse rate of Randall (2009, "The Moist Adiabatic
     Lapse Rate", eq. 36), a state function of (T, P) — not a finite
     difference across a layer. Standard form; see e.g. Albrecht et al.
@@ -458,10 +458,25 @@ def compute_predictors(h5_idx: np.ndarray, h5_path: Path) -> dict:
         're_range':          re_range,
         're_std':            re_std,
         'alpha':             np.asarray(alpha, dtype=np.float32),
+        # Effective variance of the gamma droplet size distribution
+        # (dimensionless). Not stored in the HDF5, so converted from libRadtran's
+        # width parameter alpha with alpha = 1/v_eff - 3 (Buggee & Pilewskie
+        # 2025, AMT 18, 5299–5320, Sect. 2.2, p. 5302: v_eff = 0.077 <-> alpha
+        # = 10), i.e. v_eff = 1/(alpha + 3). alpha is one value per synthetic
+        # profile (06_synthetic_profile_generator broadcasts it to every
+        # level), so this is the profile's v_eff, not a vertical average.
+        # Added 8 Dec 2026 for the 8-panel density figure.
+        'v_eff':             (1.0 / (np.asarray(alpha, dtype=np.float64) + 3.0)
+                              ).astype(np.float32),
         'wv_above_mm':       (wv_above * WV_MM_PER_MOLEC_CM2).astype(np.float32),
         'wv_in_mm':          (wv_in    * WV_MM_PER_MOLEC_CM2).astype(np.float32),
         'linear_slope':      slope_per_prof,
         'wood_adiab':        wood_adiab,
+        # Cloud-top altitude (km). profiles_raw_z is stored top → base (column
+        # 0 = cloud top, the generator's sampled z_top; see
+        # 06_synthetic_profile_generator.py docstring), so no level search is
+        # needed. Added 6 Dec 2026 for the 8-panel density figure.
+        'z_top_km':          np.asarray(z_arr[:, 0], dtype=np.float32),
     }
 
 

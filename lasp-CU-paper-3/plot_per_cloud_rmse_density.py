@@ -12,6 +12,9 @@ core of the distribution stands out from the sparse tail — the convention of
 Outputs (written next to the originals, which are left untouched):
     <run>/per_cloud_rmse_paper_4panel_density.png
     <run>/per_cloud_rmse_paper_6panel_density.png
+    <run>/per_cloud_rmse_paper_8panel_density.png   (6-panel + effective
+                                                     variance + cloud-top height;
+                                                     added 6 Dec 2026)
 
 How the density is computed (my own choices, not from a cited source):
   * A Gaussian kernel density estimate (scipy.stats.gaussian_kde, Scott's-rule
@@ -244,6 +247,52 @@ def plot_paper_6panel_density(per_sample_rmse, predictors, out_path: Path) -> No
     _finish(fig, axes, sc, out_path)
 
 
+# 4×2 figure: same width and per-row height as the 3×2 (6.5" / 3 rows), one
+# more row → 6.9" × 8.67", which still fits a 9"-tall text block.
+FIG_W_PAPER_8 = FIG_W_PAPER_6
+FIG_H_PAPER_8 = FIG_H_PAPER_6 * 4.0 / 3.0
+
+
+def plot_paper_8panel_density(per_sample_rmse, predictors, out_path: Path) -> None:
+    """4×2: panels (a)–(f) identical to plot_paper_6panel_density, plus
+    (g) the effective variance v_eff of the droplet size distribution and
+    (h) cloud-top height.
+
+    v_eff (predictors['v_eff'], dimensionless) is converted from the HDF5's
+    libRadtran width parameter alpha as v_eff = 1/(alpha + 3) — see
+    plot_per_cloud_rmse_kfold.compute_predictors for the source (Buggee &
+    Pilewskie 2025, Sect. 2.2). Larger v_eff = broader distribution. It is
+    drawn on a linear x-axis (my choice): in the 14 Nov 2026 data set it spans
+    0.009–0.173 with 5–95 % 0.024–0.139 and skewness 0.8, so a log axis is not
+    needed. The ~1 % of profiles whose alpha was clipped at its lower bound in
+    the generator pile up at the maximum, v_eff = 0.173.
+    Cloud-top height (predictors['z_top_km'], km) is drawn linearly.
+    Pearson r and Spearman rho are computed on the raw values, as for every
+    other panel.
+    """
+    setup_style_paper()
+    fig, axes = plt.subplots(4, 2, figsize=(FIG_W_PAPER_8, FIG_H_PAPER_8))
+    _density_scatter(axes[0, 0], predictors['tau_c'], per_sample_rmse,
+                     r'$\tau_c$', 'a', xlog=True,
+                     show_cut_note=True)
+    _density_scatter(axes[0, 1], predictors['wv_above_mm'], per_sample_rmse,
+                     'above-cloud column water vapor (mm)', 'b')
+    _density_scatter(axes[1, 0], predictors['wood_adiab'], per_sample_rmse,
+                     r'adiabaticity:  '
+                     r'$\mathrm{LWP}_{\mathrm{obs}}/\mathrm{LWP}_{\mathrm{ad}}$', 'c')
+    _density_scatter(axes[1, 1], predictors['re_std'], per_sample_rmse,
+                     r'std of $r_e$ profile ($\mu$m)', 'd')
+    _density_scatter(axes[2, 0], predictors['drizzle_proxy_top'], per_sample_rmse,
+                     r'max $r_e$ in upper 30 % ($\mu$m)', 'e')
+    _density_scatter(axes[2, 1], predictors['drizzle_proxy'], per_sample_rmse,
+                     r'max $r_e$ in lower 30 % ($\mu$m)', 'f')
+    _density_scatter(axes[3, 0], predictors['v_eff'], per_sample_rmse,
+                     r'effective variance $v_{\mathrm{eff}}$', 'g')
+    sc = _density_scatter(axes[3, 1], predictors['z_top_km'], per_sample_rmse,
+                          'cloud-top height (km)', 'h')
+    _finish(fig, axes, sc, out_path)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description='Density-coloured per-profile RMSE figures')
     p.add_argument('--run-dir', required=True)
@@ -280,6 +329,9 @@ def main() -> int:
     out6 = run_dir / 'per_cloud_rmse_paper_6panel_density.png'
     plot_paper_6panel_density(per_sample_rmse_um, predictors, out6)
     print(f'6-panel density -> {out6}')
+    out8 = run_dir / 'per_cloud_rmse_paper_8panel_density.png'
+    plot_paper_8panel_density(per_sample_rmse_um, predictors, out8)
+    print(f'8-panel density -> {out8}')
     return 0
 
 

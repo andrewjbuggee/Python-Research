@@ -13,6 +13,9 @@ profile-only counterpart:
   (1c) per_cloud_rmse_paper_4panel_density.png — (1) with points coloured by
   (1d) per_cloud_rmse_paper_6panel_density.png   local density, RMSE axis 0–3 μm
          (plot_per_cloud_rmse_density.py, added 20 Nov 2026)
+  (1e) per_cloud_rmse_paper_8panel_density.png — (1d) plus (g) effective
+         variance of the droplet size distribution and (h) cloud-top height,
+         4×2 (added 6 Dec 2026; (g) was alpha until 8 Dec 2026)
   (2)  per_level_error_percentiles.png       — IEEE single-column
   (3)  profiles_true_vs_pred_percentiles.png — 2×3 percentile profiles
   (4)  tau_retrieval_diagnostics.png         — 2×2: pred-vs-true τ, τ error vs
@@ -387,6 +390,7 @@ def main():
     # Same predictors and per-profile RMSE; see plot_per_cloud_rmse_density.py.
     from plot_per_cloud_rmse_density import (
         plot_paper_4panel_density, plot_paper_6panel_density,
+        plot_paper_8panel_density,
     )
     out_paper_d = run_dir / 'per_cloud_rmse_paper_4panel_density.png'
     plot_paper_4panel_density(per_sample_rmse, predictors, out_paper_d)
@@ -394,6 +398,10 @@ def main():
     out_paper_6d = run_dir / 'per_cloud_rmse_paper_6panel_density.png'
     plot_paper_6panel_density(per_sample_rmse, predictors, out_paper_6d)
     print(f'(1d) 6-panel, density   -> {out_paper_6d}')
+    # (1e) 8-panel density: (1d) plus effective variance and cloud-top height
+    out_paper_8d = run_dir / 'per_cloud_rmse_paper_8panel_density.png'
+    plot_paper_8panel_density(per_sample_rmse, predictors, out_paper_8d)
+    print(f'(1e) 8-panel, density   -> {out_paper_8d}')
 
     print_droplet_size_correlation_table(predictors)
 

@@ -17,6 +17,9 @@ Two versions are written, identical except for how the error is defined
   tau_lwp_error_2panel_signed.png  —  retrieved − true   (the sign convention
                                       of steps 15–17; positive = overestimate)
   tau_lwp_error_2panel_abs.png     — |retrieved − true|  (magnitude only)
+Each is also written as a *_density.png version in which every point is
+coloured by the local point density (step 14's KDE and colour map, from
+plot_per_cloud_rmse_density.py), so the reader can see where most clouds lie.
 Each title's median is of the error as plotted in that version, so the
 |error| median is NOT the absolute value of the signed median.
 
@@ -55,6 +58,8 @@ h5_idx), the run's summary.json for the HDF5 path, and the libRadtran Mie tables
 Outputs (in --out-dir, default the run directory)
     tau_lwp_error_2panel_signed.png
     tau_lwp_error_2panel_abs.png
+    tau_lwp_error_2panel_signed_density.png
+    tau_lwp_error_2panel_abs_density.png
     tau_lwp_error_2panel_stats.json   (statistics of both error definitions)
 
 Usage
@@ -89,6 +94,16 @@ from plot_per_level_error_percentiles import setup_style                 # noqa:
 # HDF5 path resolution shared with steps 15 and 16 (Alpine path → local
 # training_data/ fallback).
 from plot_percentile_profiles_synthetic import _resolve_h5_path           # noqa: E402
+# Density colouring: the same KDE and colour map as step 14's density figures
+# (plot_per_cloud_rmse_density.py), imported rather than copied so the two
+# stay identical. point_density fits a Gaussian KDE (scipy gaussian_kde,
+# Scott's-rule bandwidth) in the DRAWN coordinates (log10 x for log axes) and
+# normalises it to the panel's peak; PALE_CMAP is magma_r truncated to
+# 0.08–0.95 (pale = sparse, dark purple = dense). Both choices are documented
+# in that file.
+from plot_per_cloud_rmse_density import PALE_CMAP, point_density         # noqa: E402
+from matplotlib.colors import Normalize                                    # noqa: E402
+from scipy.stats import pearsonr, spearmanr                                # noqa: E402
 
 # ─── Figure configuration ─────────────────────────────────────────────────
 FIG_WIDTH_IN  = 3.25     # IEEE single column (step 17)
@@ -102,6 +117,11 @@ COLOR_ERROR = '#D55E00'
 # need the transparency to show where they pile up.
 MARKER_SIZE  = 6
 MARKER_ALPHA = 0.35
+# Density versions: colour carries the crowding, so markers are opaque and a
+# little smaller (step 14's density figures use s = 4).
+DENSITY_MARKER_SIZE = 4
+# Width of the density figures: the single-column panels plus a colour bar.
+DENSITY_FIG_WIDTH_IN = 3.6
 
 # Labelled ticks on the log x axes. Matplotlib's default labels only the
 # decades, which leaves the τ_c axis (≈ 3–40) with a single label (10¹).
@@ -149,14 +169,27 @@ def _signed(value: float, fmt: str) -> str:
 
 def _error_panel(ax, truth: np.ndarray, err: np.ndarray, xlabel: str,
                  ylabel: str, title: str, x_ticks: tuple[float, ...],
-                 error_kind: str) -> None:
+                 error_kind: str, density: bool = False):
     """One error-vs-truth scatter panel, styled like the original panel (b).
 
     error_kind 'signed' → dashed zero line so the sign of the bias is visible;
                'abs'    → no zero line, y axis starts at 0 (|error| ≥ 0).
+    density    False    → one colour with transparency (the original look);
+               True     → each point coloured by the local point density.
+    Returns the scatter collection (the colour bar needs it).
     """
-    ax.scatter(truth, err, s=MARKER_SIZE, alpha=MARKER_ALPHA, color=COLOR_ERROR,
-               edgecolors='none', rasterized=True)   # rasterised: 10k points stay light in PDF
+    if density:
+        # KDE on (log10 x, y) — the x axis is drawn in log — normalised to 1.
+        dens = point_density(truth, err, xlog=True)          # (n,)
+        order = np.argsort(dens)                             # densest drawn last, on top
+        sc = ax.scatter(truth[order], err[order], c=dens[order], s=DENSITY_MARKER_SIZE,
+                        cmap=PALE_CMAP, norm=Normalize(0.0, 1.0),
+                        edgecolors='none', rasterized=True)
+        # Grid lines would otherwise be drawn over the dense core.
+        ax.set_axisbelow(True)
+    else:
+        sc = ax.scatter(truth, err, s=MARKER_SIZE, alpha=MARKER_ALPHA, color=COLOR_ERROR,
+                        edgecolors='none', rasterized=True)  # rasterised: 10k points stay light in PDF
     if error_kind == 'signed':
         ax.axhline(0, color='k', lw=0.8, ls='--')
     else:
@@ -172,11 +205,13 @@ def _error_panel(ax, truth: np.ndarray, err: np.ndarray, xlabel: str,
     ax.set_ylabel(ylabel)
     ax.set_title(title, fontsize=8.5)
     ax.grid(alpha=0.3, which='both')
+    return sc
 
 
 def plot_two_panel(tau_true: np.ndarray, tau_err: np.ndarray,
                    lwp_true_g_m2: np.ndarray, lwp_err_g_m2: np.ndarray,
-                   out_path: Path, error_kind: str = 'signed') -> None:
+                   out_path: Path, error_kind: str = 'signed',
+                   density: bool = False) -> None:
     """2 x 1 figure: (a) τ_c error vs true τ_c, (b) LWP error vs true LWP.
 
     tau_err and lwp_err_g_m2 are always the SIGNED errors (retrieved − true);
@@ -200,7 +235,8 @@ def plot_two_panel(tau_true: np.ndarray, tau_err: np.ndarray,
     else:
         raise ValueError(f'error_kind must be signed or abs, got {error_kind!r}')
 
-    fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(FIG_WIDTH_IN, FIG_HEIGHT_IN))
+    width_in = DENSITY_FIG_WIDTH_IN if density else FIG_WIDTH_IN
+    fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(width_in, FIG_HEIGHT_IN))
 
     med_tau = float(np.median(tau_plot))              # dimensionless
     med_lwp_g_m2 = float(np.median(lwp_plot_g_m2))    # g m⁻²
@@ -208,15 +244,21 @@ def plot_two_panel(tau_true: np.ndarray, tau_err: np.ndarray,
                  xlabel=r'True $\tau_c$',
                  ylabel=tau_ylabel,
                  title=fr'(a)  Median {tau_word} = {fmt_median(med_tau, ".3f")}',
-                 x_ticks=TAU_TICKS, error_kind=error_kind)
-    _error_panel(ax_b, lwp_true_g_m2, lwp_plot_g_m2,
-                 xlabel=r'True LWP (g m$^{-2}$)',
-                 ylabel=lwp_ylabel,
-                 title=fr'(b)  Median {lwp_word} = {fmt_median(med_lwp_g_m2, ".2f")} '
-                       r'g m$^{-2}$',
-                 x_ticks=LWP_TICKS_G_M2, error_kind=error_kind)
+                 x_ticks=TAU_TICKS, error_kind=error_kind, density=density)
+    sc = _error_panel(ax_b, lwp_true_g_m2, lwp_plot_g_m2,
+                      xlabel=r'True LWP (g m$^{-2}$)',
+                      ylabel=lwp_ylabel,
+                      title=fr'(b)  Median {lwp_word} = {fmt_median(med_lwp_g_m2, ".2f")} '
+                            r'g m$^{-2}$',
+                      x_ticks=LWP_TICKS_G_M2, error_kind=error_kind, density=density)
 
     fig.tight_layout()
+    if density:
+        # One colour bar for both panels: each panel's density is scaled to its
+        # own peak, so the 0–1 scale means the same thing in both.
+        cb = fig.colorbar(sc, ax=[ax_a, ax_b], fraction=0.05, pad=0.03, aspect=40)
+        cb.set_label('Point density (fraction of panel peak)', fontsize=8)
+        cb.ax.tick_params(labelsize=7.5)
     fig.savefig(out_path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
 
@@ -314,14 +356,40 @@ def main() -> None:
               f'{s["median_abs_error"]:>9.3f}{s["rmse"]:>9.3f}{s["p05_error"]:>+9.3f}'
               f'{s["p95_error"]:>+9.3f}{s["mean_bias_pct"]:>+9.2f}{s["mape_pct"]:>9.2f}')
 
+    # ── Correlation of the retrieval error with the true value ───────────
+    # Does the error grow (or change sign) with the size of the true value?
+    # Pearson r measures a linear relation; Spearman ρ a monotonic one
+    # (rank-based, so robust to the few large outliers). Both from scipy.stats
+    # (pearsonr, spearmanr), against the true value on its LINEAR scale; the
+    # p-values test r = 0 / ρ = 0. Computed for the signed error and for
+    # |error|, matching the two figure versions. With n = 10,000 almost any
+    # |r| > 0.02 is "significant", so read the size of r, not its p-value.
+    corr = {}
+    print(f'\n{"Correlation with the true value":<34}{"Pearson r":>11}{"p":>10}'
+          f'{"Spearman ρ":>12}{"p":>10}')
+    for qty, truth, err in (('tau_c', tau_true, tau_err),
+                            ('lwp_g_m2', lwp_true_g_m2, lwp_err_g_m2)):
+        for kind, e in (('signed', err), ('abs', np.abs(err))):
+            pr, sp = pearsonr(truth, e), spearmanr(truth, e)
+            corr[f'{qty}_{kind}_error'] = {
+                'pearson_r': float(pr.statistic), 'pearson_p': float(pr.pvalue),
+                'spearman_rho': float(sp.statistic), 'spearman_p': float(sp.pvalue)}
+            label = (f'{"τ_c" if qty == "tau_c" else "LWP"} '
+                     f'{"error" if kind == "signed" else "|error|"} vs true')
+            print(f'{label:<34}{pr.statistic:>+11.3f}{pr.pvalue:>10.1e}'
+                  f'{sp.statistic:>+12.3f}{sp.pvalue:>10.1e}')
+    stats['correlation_error_vs_true'] = corr
+
     # ── Figures (signed and |error| versions) + JSON ─────────────────────
     setup_style()
     print()
     for kind in ('signed', 'abs'):
-        fig_path = out_dir / f'tau_lwp_error_2panel_{kind}.png'
-        plot_two_panel(tau_true, tau_err, lwp_true_g_m2, lwp_err_g_m2, fig_path,
-                       error_kind=kind)
-        print(f'Figure   -> {fig_path}')
+        for density in (False, True):
+            suffix = '_density' if density else ''
+            fig_path = out_dir / f'tau_lwp_error_2panel_{kind}{suffix}.png'
+            plot_two_panel(tau_true, tau_err, lwp_true_g_m2, lwp_err_g_m2, fig_path,
+                           error_kind=kind, density=density)
+            print(f'Figure   -> {fig_path}')
 
     stats_path = out_dir / 'tau_lwp_error_2panel_stats.json'
     with stats_path.open('w') as f:

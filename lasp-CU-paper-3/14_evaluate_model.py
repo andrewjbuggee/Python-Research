@@ -11,7 +11,9 @@ Runs plot_run_figures_profile_tau.py on the run directory, which
     including Wood (2005) adiabaticity with the 7-Nov-2026 base rule, via
     plot_per_cloud_rmse_kfold.compute_predictors) and their density-coloured
     versions per_cloud_rmse_paper_{4,6}panel_density.png (RMSE axis 0–3 μm;
-    plot_per_cloud_rmse_density.py), per_level_error_percentiles
+    plot_per_cloud_rmse_density.py), per_cloud_rmse_paper_8panel_density.png
+    (the 6-panel density figure plus the droplet-size-distribution effective
+    variance and cloud-top height; added 6 Dec 2026), per_level_error_percentiles
     {,_no_sigma}.png, profiles_true_vs_pred_percentiles.png and
     tau_retrieval_diagnostics.png.
 
@@ -53,8 +55,8 @@ CBAR_TICK_FONTSIZE_PT = 12       # colour-bar tick-mark labels (density figures 
 # wide for the others, so once both are shrunk to page width a given point size
 # looks ~2.2× smaller here (15 / 6.9 ≈ 2.2): ~22 pt here ≈ 10 pt on the paper
 # figures. None = inherit the matplotlib defaults in effect at plot time.
-PROFILES_AXIS_LABEL_FONTSIZE_PT = 22   # x / y axis labels
-PROFILES_AXIS_TICK_FONTSIZE_PT = 22    # x / y tick-mark labels
+PROFILES_AXIS_LABEL_FONTSIZE_PT = 16   # x / y axis labels
+PROFILES_AXIS_TICK_FONTSIZE_PT = 16    # x / y tick-mark labels
 
 
 def selected_run_dir(tag: str | None, run_dir: str | None) -> Path:
