@@ -864,12 +864,57 @@ ICE_EDGE_LEVELS = (0.05, 0.95)
 ICE_EDGE_STYLES = ("--", "-")
 
 
-def fig_season_monthly_maps(M: MapAnalysis, season: int, out_dir=None,
+# ``season=ALL_SEASONS`` draws figure 6 as the average over every season of the run.
+ALL_SEASONS = "mean"
+
+
+def monthly_means_over_seasons(M: MapAnalysis) -> tuple:
+    """Figure 6's four fields averaged over every season in ``M.used``.
+
+    Returns ``(fraction_pct, lwp_g_m2, siconc, n_valid)``, each ``(month, y, x)``,
+    with the same conventions as figure 5 (fraction_pct_mean, lwp_mean_all):
+
+        fraction_pct  mean over seasons of that month's fraction, so every
+                      season counts equally
+        lwp_g_m2      pooled: summed LWP over all liquid-containing hours of that
+                      month in every season / number of those hours, so a season
+                      with more liquid cloud counts for more
+        siconc        mean over seasons of the monthly-mean concentration (0-1)
+        n_valid       valid hours summed over the seasons
+
+    The per-season hour counts are recovered from the stored fraction
+    (n_liquid = fraction/100 * n_valid), so no second data pass is needed.
+    """
+    # All inputs are (season, month, y, x).
+    n_valid = np.asarray(M.month_n_valid, dtype=float)
+    frac = np.asarray(M.month_fraction_pct, dtype=float)
+    n_liq = np.nan_to_num(frac / 100.0 * n_valid)            # hours
+    # lwp is NaN where a season-month had no liquid hour; its weight is 0 there.
+    lwp_sum = (np.nan_to_num(M.month_lwp_mean) * n_liq).sum(axis=0)
+    tot_liq = n_liq.sum(axis=0)
+    lwp = np.where(tot_liq > 0, lwp_sum / np.where(tot_liq > 0, tot_liq, 1.0), np.nan)
+
+    def season_mean(x):
+        # Mean over the seasons that have data; NaN (land, for siconc) if none do.
+        ok = np.isfinite(x)
+        n = ok.sum(axis=0)
+        return np.where(n > 0, np.where(ok, x, 0.0).sum(axis=0) / np.maximum(n, 1), np.nan)
+
+    return (season_mean(frac), lwp,
+            season_mean(np.asarray(M.month_siconc_mean, dtype=float)), n_valid.sum(axis=0))
+
+
+def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
                             dpi=None, panel_h: float = 3.9,
                             ice_levels=ICE_EDGE_LEVELS,
                             legend_fontsize: float | None = None,
                             tick_fontsize: float | None = None):
     """Two rows by month for ONE season: liquid hours per day, and mean LWP.
+
+    ``season`` is a season start year, or ``ALL_SEASONS`` ("mean") for the
+    average over every season of the run (see monthly_means_over_seasons). The
+    ice contours are then those of the multi-season MEAN concentration, which
+    is not the mean position of each season's ice edge.
 
     Top row: fraction of the month with liquid-containing cloud overhead, per
     cell, on the same black-to-white scale as the season maps -- a partly
@@ -887,16 +932,25 @@ def fig_season_monthly_maps(M: MapAnalysis, season: int, out_dir=None,
     import matplotlib.pyplot as plt
     import cartopy.crs as ccrs
 
-    if season not in M.used:
-        raise ValueError(f"season {season} not in this run: {M.used}")
     legend_fontsize, tick_fontsize = _fonts(M, legend_fontsize, tick_fontsize)
-    si = M.used.index(season)
     months = list(M.months)
     n_m = len(months)
-    frac = M.month_fraction_pct[si]           # (m, y, x)
-    lwp = M.month_lwp_mean[si]
-    sic = M.month_siconc_mean[si]
-    nv = M.month_n_valid[si]
+    if season == ALL_SEASONS:
+        frac, lwp, sic, nv = monthly_means_over_seasons(M)      # each (m, y, x)
+        y0, y1 = M.used[0], M.used[-1]
+        when = (f"the {len(M.used)}-season average, {y0}/{(y0 + 1) % 100:02d} to "
+                f"{y1}/{(y1 + 1) % 100:02d}")
+        stem = "map_monthly_allSeasons"
+    else:
+        if season not in M.used:
+            raise ValueError(f"season {season} not in this run: {M.used}")
+        si = M.used.index(season)
+        frac = M.month_fraction_pct[si]           # (m, y, x)
+        lwp = M.month_lwp_mean[si]
+        sic = M.month_siconc_mean[si]
+        nv = M.month_n_valid[si]
+        when = f"through the {season}/{(season + 1) % 100:02d} season"
+        stem = f"map_monthly_{season}"
 
     proj = _projection(M)
     panel_w = max(panel_h * projected_aspect(M) * 1.25, 1.6)
@@ -929,7 +983,8 @@ def fig_season_monthly_maps(M: MapAnalysis, season: int, out_dir=None,
                                 transform=frame, zorder=5)
                 cs.set_path_effects(_halo(2.8))
             if r == 0:
-                # Days of the month with data, so a short month is visible.
+                # Days of the month with data, so a short month is visible
+                # (summed over the seasons for the multi-season average).
                 days = float(np.nanmax(nv[j])) / 24.0
                 ax.set_title(f"{calendar.month_abbr[m]}\n({days:.0f} days)",
                              fontsize=10)
@@ -953,7 +1008,7 @@ def fig_season_monthly_maps(M: MapAnalysis, season: int, out_dir=None,
                loc="lower left", bbox_to_anchor=(0.01, 0.005),
                fontsize=legend_fontsize, framealpha=0.95, ncol=2)
     fig.suptitle(f"{precip_banner(M.args)}\n"
-                 f"Liquid-containing cloud through the {season}/"
-                 f"{(season + 1) % 100:02d} season — {M.args.region}"
+                 f"Liquid-containing cloud{', ' if season == ALL_SEASONS else ' '}{when}"
+                 f" — {M.args.region}"
                  f"\n{_subtitle(M)}", fontsize=11.5, y=0.995)
-    return _save(fig, M, out_dir, f"map_monthly_{season}", dpi)
+    return _save(fig, M, out_dir, stem, dpi)

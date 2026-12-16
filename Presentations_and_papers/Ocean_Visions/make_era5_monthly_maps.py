@@ -71,6 +71,8 @@ filtered run has "_supercooled" in its folder name):
                                       figures can be redrawn with --plot-only
     <region>_map_monthly_<season>_<filter tag>.png      figure 6
     <region>_map_fraction_and_lwp_<filter tag>.png      figure 5
+    <region>_map_monthly_allSeasons_<filter tag>.png    figure 6 averaged over every
+                                      season (only with more than one season)
     readME.txt
 
 USAGE
@@ -364,10 +366,15 @@ def draw(M: SimpleNamespace, season: int, out_dir: Path, supercooled_on: bool,
     tag = "supercooled" if supercooled_on else "noTempFilter"
     precip = mlh.precip_suffix(M.args)
     out = []
-    for fig, stem in (
+    figs = [
         (mlh.fig_season_monthly_maps(M, season=season), f"map_monthly_{season}"),
         (mlh.fig_fraction_and_lwp(M), f"map_fraction_and_lwp_{M.tag}"),
-    ):
+    ]
+    if len(M.used) > 1:
+        # Figure 6 averaged month by month over every season of the run.
+        figs.append((mlh.fig_season_monthly_maps(M, season=mlh.ALL_SEASONS),
+                     f"map_monthly_allSeasons_{M.tag}"))
+    for fig, stem in figs:
         st = fig._suptitle
         st.set_text(st.get_text() + "\n" + filter_line(supercooled_on))
         # The title hangs from its top edge, so the added line would fall onto the
@@ -408,6 +415,9 @@ FILES
   {nc.name}   per-cell counts and sums per (season, month); redraw with --plot-only
   {chr(10).join('  ' + p.name for p in pngs).lstrip()}
   Figure 6 draws season {season}/{(season + 1) % 100:02d}; figure 5 is the mean over all seasons.
+  map_monthly_allSeasons (if present) is figure 6 averaged over all seasons: the
+  fraction is the mean of the seasons' fractions, the LWP is pooled over every
+  liquid-containing hour, and the ice contours are of the mean concentration.
 """
     path = out_dir / "readME.txt"
     path.write_text(text)

@@ -324,6 +324,9 @@ def main(argv=None) -> int:
             for tag, Mi in runs:
                 mlh.fig_fraction_and_lwp(Mi, out_dir=fig_dir)
                 mlh.fig_season_monthly_maps(Mi, season=years[-1], out_dir=fig_dir)
+                if len(Mi.used) > 1:
+                    # Figure 6 again, averaged month by month over every season.
+                    mlh.fig_season_monthly_maps(Mi, season=mlh.ALL_SEASONS, out_dir=fig_dir)
                 save("M_" + tag.split()[0], Mi)
         elif stage == "flux":
             A_flux = tfr.prepare(**{**common, "years": flux_years, "min_lwp": args.flux_min_lwp},

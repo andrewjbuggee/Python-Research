@@ -269,7 +269,10 @@ REGIONS: dict[str, Region] = {
     # The Rui-Region is designed to cover a region with Utqiagvik at the center
     # Therefore, the lat/long bounds are designed such that +/- 8.71 degrees in latitude and +/- 23.21
     # degrees in longitude around Utqiagvik are included.
-    "Rui-region": Region(80.0, -180.0, 62.5812, -133.5772, "Rui region: 62.5812-80N, 180-133.5772W"),
+    # The original "Rui-region" was defined as 65-80N, 180-140W (7 Nov. 2026)
+    # The newest "Rui-region" is defined as 62.5812-80N, 180-133.5772W (7 Nov. 2026)
+    # "Rui-region": Region(80.0, -180.0, 62.5812, -133.5772, "Rui region: 62.5812-80N, 180-133.5772W"),
+    "Rui-region": Region(80.0, -180.0, 65, -140, "Rui region: 65-80N, 180-140W"),
     # --- SASSIE 2022 ship track: the three tiles "barrow" does not cover -----
     # The R/V Woldstad ran 69.20-73.52 N, 165.96-144.89 W (Drushka et al., 2024).
     # Enclosing that on the 0.25 deg grid with one cell of margin needs
