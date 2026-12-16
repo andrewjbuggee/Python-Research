@@ -73,6 +73,12 @@ filtered run has "_supercooled" in its folder name):
     <region>_map_fraction_and_lwp_<filter tag>.png      figure 5
     <region>_map_monthly_allSeasons_<filter tag>.png    figure 6 averaged over every
                                       season (only with more than one season)
+    <region>_map_monthly_print_<years>_<filter tag>.png
+                                      figure 6 for a printed 8.5 x 11 in page: 6.5 in
+                                      wide, all text 10 pt Times New Roman, no title.
+                                      Averaged over every season of the run (or the one
+                                      season of a one-season run). Place it at 100 %
+                                      size, or the text is no longer 10 pt.
     readME.txt
 
 USAGE
@@ -95,6 +101,8 @@ INPUTS (command line)
   --plot-only         redraw from ERA5_monthlyMapCounts_<span>.nc; no ERA5 read
   --first-days N      TESTING: keep only the first N days of each season
   --dpi N             PNG resolution (default 350)
+  --print-cols 3|6    panels per row of the printed-page figure: 3 (default) stacks
+                      2 x 3 blocks for (a) fraction and (b) LWP; 6 is the 2 x 6 layout
   Shared by every script (ov_config.py, "THE OPTIONS EVERY SCRIPT TAKES"):
     --region / --box / --region-name / --years   domain and season start years
     --storage                       where ERA5 is read from (local, glade, s3, ...)
@@ -359,7 +367,7 @@ def filter_line(supercooled_on: bool) -> str:
 
 
 def draw(M: SimpleNamespace, season: int, out_dir: Path, supercooled_on: bool,
-         dpi: int) -> list[Path]:
+         dpi: int, print_cols: int = 3) -> list[Path]:
     """Figures 6 and 5 via map_liquid_hours, with the filter named in the title."""
     import matplotlib.pyplot as plt
 
@@ -387,6 +395,17 @@ def draw(M: SimpleNamespace, season: int, out_dir: Path, supercooled_on: bool,
         plt.close(fig)
         print(f"  -> {path}")
         out.append(path)
+
+    # The printed-page version. Saved at its exact size: bbox_inches="tight" would
+    # change the width, and with it the printed size of the 10 pt text.
+    fig = mlh.fig_monthly_maps_print(
+        M, season=mlh.ALL_SEASONS if len(M.used) > 1 else M.used[0], n_cols=print_cols)
+    path = out_dir / f"{M.args.region}_map_monthly_print_{M.tag}_{precip}_{tag}.png"
+    fig.savefig(path, dpi=dpi)
+    width_in, height_in = fig.get_size_inches()
+    plt.close(fig)
+    print(f"  -> {path}\n     {width_in:.2f} x {height_in:.2f} in, {mlh._print_font()} 10 pt")
+    out.append(path)
     return out
 
 
@@ -419,6 +438,8 @@ FILES
   fraction is the mean of the seasons' fractions, the LWP is pooled over every
   liquid-containing hour, and the ice contours are of the season-median
   concentration, i.e. the median position of the 0.05 and 0.95 lines.
+  map_monthly_print is the same figure for an 8.5 x 11 in page: insert it at 100 %
+  size (6.5 in wide) and its text prints at 10 pt.
 """
     path = out_dir / "readME.txt"
     path.write_text(text)
@@ -439,6 +460,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--first-days", type=int, default=None,
                    help="TESTING: keep only the first N days of each season")
     p.add_argument("--dpi", type=int, default=350)
+    p.add_argument("--print-cols", type=int, choices=(3, 6), default=3,
+                   help="panels per row of the printed-page figure (default 3)")
     ov.add_run_args(p)
     opts = p.parse_args(argv)
     # --plot-only reads a finished run (--results-dir): no ERA5, so no local-data check.
@@ -463,7 +486,8 @@ def main(argv: list[str] | None = None) -> None:
     season = opts.map_season if opts.map_season is not None else R["seasons"][-1]
     M = build_map_analysis(R, args)
     # From the counts themselves, so --plot-only labels a file by how it was made.
-    pngs = draw(M, season, out_dir, R["supercooled_on"], opts.dpi)
+    pngs = draw(M, season, out_dir, R["supercooled_on"], opts.dpi,
+                opts.print_cols)
     readme = write_readme(out_dir, run, R, args, season, pngs, nc)
     print(f"  -> {readme}")
 

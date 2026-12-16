@@ -411,8 +411,13 @@ def _cell_edges(centres):
 
 
 def _draw_one(ax, M, field, vmin, vmax, cmap, mark_site=True, labels=True,
-              tick_fontsize=DEFAULT_MAP_TICK_FONTSIZE):
-    """One map panel: the field, the coast, and the ARM cell."""
+              tick_fontsize=DEFAULT_MAP_TICK_FONTSIZE, line_scale=1.0,
+              star_size_pt=13.0, label_color="0.3", label_font=None):
+    """One map panel: the field, the coast, and the ARM cell.
+
+    ``line_scale`` multiplies the coast and gridline widths (and their halos), for
+    small print panels where the screen widths would crowd the map.
+    """
     import cartopy.crs as ccrs
     import cartopy.feature as cfeature
 
@@ -421,8 +426,8 @@ def _draw_one(ax, M, field, vmin, vmax, cmap, mark_site=True, labels=True,
     lon_e, lat_e = _cell_edges(x_deg), _cell_edges(M.lat)
     mesh = ax.pcolormesh(lon_e, lat_e, field, transform=frame, cmap=cmap,
                          vmin=vmin, vmax=vmax, shading="flat")
-    ax.add_feature(cfeature.COASTLINE.with_scale("50m"), linewidth=0.9,
-                   edgecolor=COAST_COLOR, path_effects=_halo(2.4), zorder=4)
+    ax.add_feature(cfeature.COASTLINE.with_scale("50m"), linewidth=0.9 * line_scale,
+                   edgecolor=COAST_COLOR, path_effects=_halo(2.4 * line_scale), zorder=4)
     ax.add_feature(cfeature.LAND.with_scale("50m"), facecolor="none",
                    edgecolor="none")
     ax.set_extent([x_deg.min(), x_deg.max(), M.lat.min(), M.lat.max()], crs=frame)
@@ -434,8 +439,8 @@ def _draw_one(ax, M, field, vmin, vmax, cmap, mark_site=True, labels=True,
     continuous = _continuous_lon(M.lon)
     x_range = (continuous.min(), continuous.max())
     gl = ax.gridlines(draw_labels=sides,
-                      linewidth=0.45, color=GRID_COLOR, alpha=0.9,
-                      path_effects=_halo(1.4),
+                      linewidth=0.45 * line_scale, color=GRID_COLOR, alpha=0.9,
+                      path_effects=_halo(1.4 * line_scale),
                       # Gridlines from the domain itself. Longitudes wrap to
                       # -180..180 so a dateline box labels them correctly.
                       xlocs=[(v + 180.0) % 360.0 - 180.0 for v in _grid_ticks(
@@ -443,9 +448,13 @@ def _draw_one(ax, M, field, vmin, vmax, cmap, mark_site=True, labels=True,
                       ylocs=_grid_ticks(M.lat.min(), M.lat.max(), 5),
                       rotate_labels=False,
                       x_inline=False, y_inline=False)
-    gl.xlabel_style = gl.ylabel_style = {"size": tick_fontsize, "color": "0.3"}
+    gl.xlabel_style = gl.ylabel_style = {"size": tick_fontsize, "color": label_color}
+    if label_font is not None:
+        # cartopy makes these labels at draw time, so an rc_context around this
+        # call would not reach them: the font has to be in the label style.
+        gl.xlabel_style["family"] = gl.ylabel_style["family"] = label_font
     if mark_site and _site_on_map(M):
-        ax.plot(M.site_lon, M.site_lat, marker="*", ms=13, mfc="red",
+        ax.plot(M.site_lon, M.site_lat, marker="*", ms=star_size_pt, mfc="red",
                 mec="white", mew=1.0, transform=pc, zorder=6)
     return mesh
 
@@ -1030,3 +1039,161 @@ def fig_season_monthly_maps(M: MapAnalysis, season, out_dir=None,
                  f" — {M.args.region}"
                  f"\n{_subtitle(M)}", fontsize=11.5, y=0.995)
     return _save(fig, M, out_dir, stem, dpi)
+
+
+# ----------------------------------------------------------------------------
+# The same maps sized for a printed page (supplementary-information figure)
+# ----------------------------------------------------------------------------
+# Serif faces tried in order. STIXGeneral ships with matplotlib, so the last one
+# always exists: Casper has no Times New Roman, and a redraw there uses it or one
+# of the other Times look-alikes. Redraw on the laptop to get Times New Roman.
+PRINT_FONTS = ("Times New Roman", "Liberation Serif", "Nimbus Roman", "STIXGeneral")
+
+
+def _print_font() -> str:
+    """The first of PRINT_FONTS that is installed."""
+    from matplotlib import font_manager
+
+    installed = {f.name for f in font_manager.fontManager.ttflist}
+    return next(name for name in PRINT_FONTS if name in installed)
+
+
+def _full_extent_m(M) -> tuple:
+    """``(x0, x1, y0, y1)`` of the whole box in projected metres.
+
+    Sampled along the whole boundary. ``set_extent`` (used by _draw_one) ended up
+    with the limits of the box's CORNERS here, and the southern edge is an arc that
+    bulges below its corners: for 65-80N, 180-140W the panels stopped at 65.4N in
+    the middle.
+    """
+    frame, x_deg = _lon_frame(M.lon)
+    x_edge, y_edge = _cell_edges(x_deg), _cell_edges(M.lat)
+    lo = np.linspace(x_edge.min(), x_edge.max(), 201)           # degrees
+    la = np.linspace(y_edge.min(), y_edge.max(), 201)           # degrees
+    LO = np.concatenate([lo, lo, np.full(201, lo[0]), np.full(201, lo[-1])])
+    LA = np.concatenate([np.full(201, la[0]), np.full(201, la[-1]), la, la])
+    xy = _projection(M).transform_points(frame, LO, LA)
+    return (float(xy[:, 0].min()), float(xy[:, 0].max()),
+            float(xy[:, 1].min()), float(xy[:, 1].max()))
+
+
+def fig_monthly_maps_print(M: MapAnalysis, season=ALL_SEASONS, n_cols: int = 3,
+                           width_in: float = 6.5, fontsize_pt: float = 10.0,
+                           max_height_in: float = 8.0, ice_levels=ICE_EDGE_LEVELS):
+    """Figure 6 at its final printed size, with every label at ``fontsize_pt``.
+
+    (a) the cloud-fraction maps, then (b) the mean-LWP maps, each a block of
+    ``n_cols`` panels per row. The data are those of fig_season_monthly_maps.
+
+    ``width_in`` is the text width of the page: 6.5 in is 8.5 x 11 in paper with
+    1 in margins. A 10 pt label is 10 pt on paper ONLY if the image is placed at
+    this width, so the figure must be saved without bbox_inches="tight" (which
+    changes its size) and not be resized in Word. ``n_cols=6`` gives the 2 x 6
+    layout; at 6.5 in its panels are under 0.9 in wide.
+
+    ``max_height_in`` leaves about 1 in of a 9 in text block for the caption. A tall,
+    narrow box (barrow) reaches it first; its panels shrink and are centred.
+
+    There is no title: the filters, the period and the domain belong in the
+    caption. The month is written in each panel's empty top-left corner (the
+    box narrows northward on this projection), which saves a row of titles.
+    """
+    import cartopy.crs as ccrs
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    months = list(M.months)
+    n_m = len(months)
+    if season == ALL_SEASONS:
+        frac, lwp, sic, _ = monthly_means_over_seasons(M)        # each (m, y, x)
+        ice_word = "median concentration"
+    else:
+        if season not in M.used:
+            raise ValueError(f"season {season} not in this run: {M.used}")
+        si = M.used.index(season)
+        frac, lwp, sic = (M.month_fraction_pct[si], M.month_lwp_mean[si],
+                          M.month_siconc_mean[si])
+        ice_word = "concentration"
+
+    # --- layout, in inches, so that text and panels cannot collide -----------
+    em = fontsize_pt / 72.0                           # one font height, in
+    n_rows = int(np.ceil(n_m / n_cols))               # rows per block
+    gap = 0.06                                        # between panels
+    left, right = 3.2 * em, 4.6 * em                  # latitude labels; colour bar
+    x0, x1, y0, y1 = _full_extent_m(M)
+    panel_w = (width_in - left - right - (n_cols - 1) * gap) / n_cols
+    panel_h = panel_w * (y1 - y0) / (x1 - x0)
+    head, lon_h, legend_h = 1.5 * em, 1.7 * em, 2.0 * em
+    # Height left for one block's panels on a page of max_height_in.
+    room_h = ((max_height_in - legend_h) / 2 - head - lon_h - (n_rows - 1) * gap) / n_rows
+    if panel_h > room_h:
+        shrunk_w = panel_w * room_h / panel_h
+        left += 0.5 * n_cols * (panel_w - shrunk_w)      # keep the block centred
+        panel_w, panel_h = shrunk_w, room_h
+    block_h = n_rows * panel_h + (n_rows - 1) * gap
+    # The full colour-bar label is about 2.4 in long at 10 pt.
+    frac_label = ("Liquid-containing cloud fraction (%)" if block_h > 17 * em
+                  else "Cloud fraction (%)")
+    blocks = (
+        ("(a)", frac, frac_label, FRACTION_CMAP),
+        ("(b)", lwp, "Mean LWP (g m$^{-2}$)", LWP_CMAP),
+    )
+    height_in = 2 * (head + block_h + lon_h) + legend_h
+
+    frame, x_deg = _lon_frame(M.lon)
+    halo_text = _halo(2.0)
+    font = _print_font()
+    style = {"font.family": [font], "mathtext.fontset": "stix",
+             "font.size": fontsize_pt}
+    with plt.rc_context(style):
+        fig = plt.figure(figsize=(width_in, height_in))
+
+        def box(x_in, top_in, w_in, h_in):
+            """Inches from the left and from the TOP -> matplotlib's axes box."""
+            return [x_in / width_in, 1 - (top_in + h_in) / height_in,
+                    w_in / width_in, h_in / height_in]
+
+        for b, (letter, data, label, cmap) in enumerate(blocks):
+            top = b * (head + block_h + lon_h) + head            # of the block's maps
+            vmin, vmax = float(np.nanmin(data)), float(np.nanmax(data))
+            fig.text(left / width_in, 1 - (top - 0.35 * em) / height_in, letter,
+                     ha="left", va="bottom", fontweight="bold")
+            for j, m in enumerate(months):
+                r, c = divmod(j, n_cols)
+                ax = fig.add_axes(box(left + c * (panel_w + gap),
+                                      top + r * (panel_h + gap), panel_w, panel_h),
+                                  projection=_projection(M))
+                lowest = j + n_cols >= n_m                       # nothing below it
+                sides = [sd for sd, on in (("left", c == 0), ("bottom", lowest)) if on]
+                mesh = _draw_one(ax, M, data[j], vmin, vmax, cmap,
+                                 labels=sides or False, tick_fontsize=fontsize_pt,
+                                 line_scale=0.65, star_size_pt=8.0, label_color="black",
+                                 label_font=font)
+                ax.set_xlim(x0, x1)
+                ax.set_ylim(y0, y1)
+                if np.isfinite(sic[j]).any():
+                    cs = ax.contour(x_deg, M.lat, sic[j], levels=list(ice_levels),
+                                    colors=ICE_EDGE_COLOR, linewidths=1.1,
+                                    linestyles=list(ICE_EDGE_STYLES),
+                                    transform=frame, zorder=5)
+                    cs.set_path_effects(_halo(2.0))
+                ax.text(0.03, 0.97, calendar.month_abbr[m], transform=ax.transAxes,
+                        ha="left", va="top", path_effects=halo_text, zorder=7)
+            cax = fig.add_axes(box(left + n_cols * panel_w + (n_cols - 1) * gap + 0.08,
+                                   top, 0.11, block_h))
+            cb = fig.colorbar(mesh, cax=cax)
+            cb.set_label(label, fontsize=fontsize_pt, labelpad=2)
+            cb.ax.tick_params(labelsize=fontsize_pt, length=2.5, pad=2)
+
+        handles = [Line2D([0], [0], color=ICE_EDGE_COLOR, lw=1.1, ls=ls)
+                   for ls in ICE_EDGE_STYLES]
+        names = [f"ice edge ({ice_word} {ice_levels[0]:g})",
+                 f"full pack ice ({ice_word} {ice_levels[1]:g})"]
+        if _site_on_map(M):
+            handles.append(Line2D([0], [0], marker="*", ms=8, mfc="red", mec="white",
+                                  mew=0.6, ls="none"))
+            names.append("Utqia\u0121vik")
+        fig.legend(handles, names, loc="lower center", bbox_to_anchor=(0.5, 0.0),
+                   ncol=3, fontsize=fontsize_pt, frameon=False, borderpad=0.2,
+                   handlelength=1.8, handletextpad=0.4, columnspacing=1.2)
+    return fig
